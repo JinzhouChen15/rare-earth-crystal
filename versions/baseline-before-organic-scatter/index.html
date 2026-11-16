@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+<title>创新驱动 · 晶格空间 R02</title>
+<link rel="stylesheet" href="styles.css">
+<link rel="stylesheet" href="crystal.css">
+<link rel="icon" href="data:,">
+</head>
+<body>
+<!--
+  Designed at 2160 × 3840 for an 86" floor-standing portrait screen (about 107 × 190 cm, 20 px per cm).
+  The page is laid out by height above the floor (see the zone notes in styles.css):
+  top = read from across the hall · middle = eye level · band = hand height · bottom = nothing to touch.
+  The stage scales to fit any window.
+-->
+<div id="stage" data-mode="home" data-lang="zh">
+  <div id="bg"></div>
+  <div id="architecture" aria-hidden="true"></div>
+  <div id="floor-light" aria-hidden="true"></div>
+  <div id="glow"></div>
+  <canvas id="gl"></canvas>
+
+  <!-- TOP · seen from across the hall, never touched -->
+  <header id="mast">
+    <div id="brand"></div>
+    <div id="mast-sub"></div>
+    <h1 id="mast-title"></h1>
+  </header>
+  <header id="thead">
+    <div id="th-brand"></div>
+    <div id="th-row">
+      <div id="th-index"></div>
+      <div id="th-names"><h2 id="th-title"></h2></div>
+    </div>
+    <p id="th-tagline"></p>
+  </header>
+
+  <!-- EYE LEVEL · detail pages are read here (on the home screen this is where the cube is) -->
+  <section id="reader">
+    <div id="page-label"></div>
+    <div id="page-count"></div>
+    <div id="pages"></div>
+  </section>
+
+  <!-- HAND HEIGHT · every control lives in this band, in the same place on both screens -->
+  <div id="face-tools"><div class="face-caption"><span id="face-count"></span><strong id="face-name"></strong></div><button id="btn-detail">详情页面 <span>↗</span></button></div>
+  <div id="face-dots" aria-label="魔方内容页"></div>
+  <div id="hint"><span></span></div>
+  <div id="cap">
+    <div id="cap-row"><span id="cap-index"></span><h2 id="cap-title"></h2></div>
+    <p id="cap-tagline"></p>
+  </div>
+  <nav id="menu" aria-label="探索主题"></nav>
+  <div id="row2">
+    <div id="row2-left">
+
+      <button id="btn-home"><svg viewBox="0 0 24 24"><path d="M4 11l8-7 8 7v9h-5v-6H9v6H4z"/></svg><span></span></button>
+    </div>
+    <div id="tabs"></div>
+
+  </div>
+
+  <!-- LOW · nothing here needs to be touched or read up close -->
+  <div id="figures"></div>
+
+</div>
+<script src="dist/app.js"></script>
+</body>
+</html>
