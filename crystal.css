@@ -193,3 +193,12 @@ button:focus-visible { outline:6px solid #defaff; outline-offset:-8px; }
 #floor-light::after { content:''; position:absolute; inset:0; pointer-events:none; filter:blur(15px); background:radial-gradient(ellipse 115px 260px at 36% 300px,#73dfff12,transparent 90%),radial-gradient(ellipse 150px 300px at 50% 300px,#84e4ff23,transparent 90%),radial-gradient(ellipse 115px 260px at 64% 300px,#73dfff12,transparent 90%); }
 @keyframes ambient-reflection { 50% { opacity:.91; } }
 [data-mode=detail] #glow { opacity:0; animation:none; }
+
+/* Small, calm navigation marks with generous touch targets. */
+.cube-arrow { position:absolute; z-index:4; top:1100px; width:148px; height:200px; padding:42px; border:0; border-radius:32px; background:transparent; color:#9adff1; opacity:.72; cursor:pointer; transition:opacity .2s,background .2s; touch-action:manipulation; }
+#cube-prev { left:62px; }
+#cube-next { right:62px; }
+.cube-arrow svg { width:100%; height:100%; fill:none; stroke:currentColor; stroke-width:2; stroke-linecap:round; stroke-linejoin:round; filter:drop-shadow(0 0 8px #69cfff66); }
+.cube-arrow:hover { opacity:1; background:#7bd9ff0a; }
+.cube-arrow:active { background:#7bd9ff18; }
+[data-mode=detail] .cube-arrow,[data-phase=theme] .cube-arrow { opacity:0; visibility:hidden; pointer-events:none; }

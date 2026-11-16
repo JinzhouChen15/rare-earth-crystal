@@ -283,6 +283,11 @@ function heartbeat(){
   if(demo.active&&now>=demo.nextAt)void advanceDemo();
 }
 
+function turnFace(step) {
+  touched();
+  if(state.mode!=='home'||cube.busy||cube.check().dragging||stage.dataset.pending==='true')return;
+  void cube.goTo((cube.front+step+6)%6,{duration:.7});
+}
 function bind() {
   let grip=null;
   stage.addEventListener('pointerdown',e=>{
@@ -312,6 +317,8 @@ function bind() {
   });
   $('#menu').addEventListener('click',e=>{const b=e.target.closest('button[data-i]');if(b)selectTheme(+b.dataset.i);});
   $('#tabs').addEventListener('click',e=>{const b=e.target.closest('button[data-step]');if(b)showPage(state.page+Number(b.dataset.step));});
+  $('#cube-prev').addEventListener('click',()=>turnFace(-1));
+  $('#cube-next').addEventListener('click',()=>turnFace(1));
   $('#btn-detail').addEventListener('click',()=>setMode('detail'));
   $('#btn-home').addEventListener('click',()=>setMode('home'));
   window.addEventListener('keydown',e=>{
@@ -320,7 +327,7 @@ function bind() {
     if(e.key==='Enter')setMode(state.mode==='home'?'detail':'home');
     if(!e.key.startsWith('Arrow'))return;e.preventDefault();
     if(state.mode==='detail'){showPage(state.page+(['ArrowLeft','ArrowUp'].includes(e.key)?-1:1));return;}
-    if(e.key==='ArrowLeft'||e.key==='ArrowRight')cube.goTo((cube.front+(e.key==='ArrowLeft'?-1:1)+6)%6);
+    if(e.key==='ArrowLeft'||e.key==='ArrowRight')turnFace(e.key==='ArrowLeft'?-1:1);
   });
   stage.addEventListener('wheel',touched,{passive:true});
   const contactEnd=e=>{if(activePointers.delete(e.pointerId))touched();};
