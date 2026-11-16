@@ -53,3 +53,5 @@
 
 ## 2026-11-16 箭头导航
 魔方左右箭头每次切换一面，动画时长 0.7 秒；键盘左右键同速，转动期间重复点击不叠加。
+
+公网发布包：运行 `npm run build && node scripts/prepare-public.mjs`，上传 `output/public-site`。主脚本放在根目录，避免托管服务忽略 dist 目录。
