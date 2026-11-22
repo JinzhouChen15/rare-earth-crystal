@@ -1,33 +1,55 @@
 import { SITE, THEMES } from './content.js';
-import { FACE_PAGES } from './face-pages.js';
-import { DETAIL_PAGES } from './detail-pages.js';
-import { drawFaceArt, FACE_MOTIFS } from './face-art.js';
+import { createDetailReader, FACE_DETAIL_TARGETS } from './detail-pages.js';
 import { createCube, STAGE_W, STAGE_H } from './cube.js';
-// Face images are inlined as data URLs at build time so the page also works from file://
-import talent from '../assets/faces/v2/talent.jpg';
-import platform from '../assets/faces/v2/platform.jpg';
-import system from '../assets/faces/v2/system.jpg';
-import biomining from '../assets/faces/v2/biomining.jpg';
-import standard from '../assets/faces/v2/standard.jpg';
-import results from '../assets/faces/v2/results.jpg';
+import { THEME_ICONS, faceIcon, iconHTML } from './exhibit-guide.js';
+import { drawFaceArt, FACE_TEXTURE_SIZE } from './face-art.js';
+import { faceMarks } from './face-marks.js';
+import { renderHomeContent } from './home-content.js';
 
-const FACE_SRC = [talent, platform, system, biomining, standard, results];
+const BACKGROUND = 'assets/exhibit-85-background.png';
+const DETAIL_ENABLED = false;
 
 // ---- timing (seconds) ----
 const IDLE_AFTER = 30000;
 const DEMO_INTERVAL = 3000;
+const READER_IDLE_AFTER = 120000;
 
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
-const SANS = '"HarmonyOS Sans SC","MiSans","PingFang SC","Microsoft YaHei","Noto Sans SC","Source Han Sans SC",sans-serif';
-const NUM = '"DIN Alternate","Bahnschrift","DIN Condensed","Roboto Condensed","Arial Narrow",' + SANS;
 
-const state = { lang: 'zh', mode: 'home', index: 0, face: 0, page: 0 };
+const state = { lang: 'zh', mode: 'home', index: 0, face: 0, detailTheme: 0, page: 0 };
 const L = (o) => (o == null ? '' : typeof o === 'string' ? o : o[state.lang] ?? o.zh);
 const pad2 = (n) => String(n + 1).padStart(2, '0');
 
 // ------------------------------------------------------------------ stage
 const stage = $('#stage');
+const reader = $('#reader');
+const detailMenu = $('#detail-menu');
+const menuToggle = $('#detail-menu-toggle');
+let detailContent = { themes: {}, home: {}, issues: [] };
+const pagesFor = theme => detailContent.themes[THEMES[theme].id] ?? [];
+const homeFor = theme => detailContent.home[THEMES[theme].id] ?? {};
+const topicCount = theme => homeFor(theme).faces?.length || pagesFor(theme).length || 1;
+function faceFor(theme, face) {
+  const topics = homeFor(theme).faces;
+  const page = topics?.length ? null : pagesFor(theme)[face];
+  const data = topics?.[face] ?? page;
+  return {
+    title: data?.title || THEMES[theme].title,
+    summary: data?.summary || '',
+    value: data?.value || '',
+    icon: faceIcon(data?.icon, theme, face),
+    target: data?.target || page?.id || FACE_DETAIL_TARGETS[theme][face] || '',
+  };
+}
+const detailView = DETAIL_ENABLED ? createDetailReader(reader, {
+  onActivity: touched, onSlide: updateDetailRoute, onImageError: reportImageError,
+}) : null;
+const emptyPage = {
+  title: '本主题暂无可用页面',
+  slides: [{ id: 'empty', text: '请检查展项资料中的分页文件夹，修正后刷新展项。' }],
+  highlights: [], stories: [],
+};
 let stageScale = 1;
 function fitStage() {
   stageScale = Math.min(window.innerWidth / STAGE_W, window.innerHeight / STAGE_H);
@@ -36,36 +58,13 @@ function fitStage() {
 }
 
 // ------------------------------------------------------------------ cube face textures
-const TEX = 2048;
-const CELL = TEX / 3;
-const faceCanvases = THEMES.map(() => Object.assign(document.createElement('canvas'), { width: TEX, height: TEX }));
-const faceImages = [];
+const cubeFaces = [];
 
-function drawFace(i) {
-  const th = THEMES[state.index], face = FACE_PAGES[state.index][i];
-  const ctx = faceCanvases[i].getContext('2d'), img = faceImages[state.index];
-  ctx.clearRect(0,0,TEX,TEX);
-  drawFaceArt(ctx,state.index,i,img);
-  const wash=ctx.createLinearGradient(0,0,0,TEX);
-  wash.addColorStop(0,'rgba(1,25,45,.32)');wash.addColorStop(.4,'rgba(1,25,45,0)');
-  wash.addColorStop(.66,'rgba(1,25,45,.08)');wash.addColorStop(1,'rgba(1,25,45,.78)');
-  ctx.fillStyle=wash;ctx.fillRect(0,0,TEX,TEX);
-  ctx.textBaseline='middle';ctx.fillStyle='#f2fbff';ctx.shadowColor='#082c49';ctx.shadowBlur=12;
-  ctx.textAlign='left';ctx.font=`500 76px ${SANS}`;ctx.fillText(L(th.title),74,136);
-  ctx.font=`400 56px ${NUM}`;ctx.fillStyle='#beeeff';ctx.fillText(`0${i+1} / 06`,74,238);
-  // Each label lives inside a tile; seams never cut through a word.
-  const titleX=TEX/2,titleY=CELL*2.5;
-  ctx.textAlign='center';ctx.fillStyle='#fff';let size=112;
-  ctx.font=`650 ${size}px ${SANS}`;
-  while(ctx.measureText(face.title).width>CELL-68){size-=2;ctx.font=`650 ${size}px ${SANS}`;}
-  ctx.fillText(face.title,titleX,titleY);
-  ctx.font=`500 86px ${SANS}`;
-  while(ctx.measureText(face.metric).width>CELL-110){size-=2;ctx.font=`500 ${Math.max(44,size)}px ${SANS}`;}
-  ctx.fillStyle='#bbf2ff';ctx.fillText(face.metric,CELL/2,CELL*2.5-48);
-  ctx.font=`400 42px ${SANS}`;ctx.fillStyle='#e0eff7';ctx.fillText(face.label,CELL/2,CELL*2.5+68,CELL-100);
-  ctx.font=`500 54px ${SANS}`;ctx.fillText('拖动探索',CELL*2.5,CELL*2.5-30);
-  ctx.font=`400 44px ${SANS}`;ctx.fillStyle='#b6d9eb';ctx.fillText('左右拖动',CELL*2.5,CELL*2.5+58);
-  ctx.shadowBlur=0;
+function drawCubeFaces() {
+  const pages = pagesFor(state.index);
+  cubeFaces.slice(0, topicCount(state.index)).forEach((face, index) => {
+    face.accents = drawFaceArt(face.canvas, faceMarks(faceFor(state.index, index), pages), index);
+  });
 }
 
 function loadImage(src) {
@@ -80,179 +79,149 @@ function loadImage(src) {
 // ------------------------------------------------------------------ DOM rendering
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
-function statHTML(s) {
-  const v = L(s.v);
-  const numeric = /^\d/.test(v) && !/[A-Za-z—]/.test(v);
-  return `<div class="stat ${numeric ? '' : 'word'} ${s.wide ? 'wide' : ''}">
-    <div class="stat-v"><span class="num" ${numeric ? `data-count="${esc(v)}"` : ''}>${esc(v)}</span>${s.u && L(s.u) ? `<span class="unit">${esc(L(s.u))}</span>` : ''}</div>
-    ${L(s.l) ? `<div class="stat-l">${esc(L(s.l))}</div>` : ''}
-    ${s.n ? `<div class="stat-n">${esc(L(s.n))}</div>` : ''}
-  </div>`;
-}
-
-function sectionHTML(s) {
-  const grow = s.grow ? ` style="flex:${s.grow} 1 0"` : '';
-  switch (s.type) {
-    case 'stats':
-      return `<div class="sec stats cols-${s.cols} ${s.words ? 'words' : ''}"${grow}>${s.items.map(statHTML).join('')}</div>
-        ${s.cap ? `<p class="sec-cap">${esc(L(s.cap))}</p>` : ''}`;
-    case 'cards':
-      return `<div class="sec cards cols-${s.cols} ${s.center ? 'vcenter' : ''}"${grow}>${s.items.map((c) => `
-        <article class="card">
-          <span class="tag">${esc(L(c.k))}</span>
-          <h3>${esc(L(c.t))}</h3>
-          ${c.d ? `<p>${esc(L(c.d))}</p>` : ''}
-          ${c.list ? `<ul>${c.list.map((li) => `<li>${esc(L(li))}</li>`).join('')}</ul>` : ''}
-        </article>`).join('')}</div>`;
-    case 'feature':
-      return `<div class="sec feature ${s.code ? 'code' : ''}">
-        <div class="feature-v"><span class="num" ${s.code ? '' : `data-count="${esc(s.v)}"`}>${esc(s.v)}</span>${s.u ? `<span class="unit">${esc(L(s.u))}</span>` : ''}</div>
-        <div class="feature-b"><h3>${esc(L(s.t))}</h3><p>${esc(L(s.d))}</p></div>
-      </div>`;
-    case 'lead':
-      return `<div class="sec lead"><span class="tag">${esc(L(s.k))}</span><h3>${esc(L(s.t))}</h3><p>${esc(L(s.d))}</p></div>`;
-    case 'heading':
-      return `<div class="sec heading"><h3>${esc(L(s.t))}</h3><p>${esc(L(s.s))}</p></div>`;
-    case 'flow':
-      return `<div class="sec flow">${s.items.map((x) => `<span>${esc(L(x))}</span>`).join('<i></i>')}</div>`;
-    case 'chips':
-      return `<div class="sec chips"><p>${esc(L(s.label))}</p><div>${s.items.map((x) => `<span>${esc(L(x))}</span>`).join('')}</div></div>`;
-    case 'photo':
-      return `<figure class="sec photo"${grow}>
-        <div class="photo-frame" style="height:${s.h}px"><img src="${s.src}" alt="" style="object-fit:${s.fit || 'cover'};object-position:${s.pos || '50% 50%'}"></div>
-        <figcaption>${esc(L(s.cap))}</figcaption></figure>`;
-    case 'row':
-      return `<div class="sec row">${s.items.map(sectionHTML).join('')}</div>`;
-    default:
-      return '';
-  }
-}
-
-function countUp(scope) {
-  if (!scope) return;
-  scope.querySelectorAll('[data-count]').forEach((el) => {
-    const m = el.dataset.count.match(/^(\d+)(.*)$/);
-    if (!m) return;
-    const end = +m[1];
-    const t0 = performance.now();
-    const dur = 900 + Math.min(700, end * 3);
-    const tick = (t) => {
-      const k = Math.min(1, (t - t0) / dur);
-      el.textContent = Math.round(end * (1 - Math.pow(1 - k, 3))) + m[2];
-      if (k < 1) requestAnimationFrame(tick);
-    };
-    requestAnimationFrame(tick);
-  });
-}
-
-function restart(el) { el.classList.remove('in'); void el.offsetWidth; el.classList.add('in'); }
-
 // Text that does not depend on the theme.
 function renderChrome() {
   document.documentElement.lang = state.lang === 'zh' ? 'zh-CN' : 'en';
   stage.dataset.lang = state.lang;
   $('#brand').textContent = L(SITE.brand);
-  $('#mast-title').textContent = L(SITE.title);
-  $('#th-brand').textContent = `${L(SITE.brand)} · ${L(SITE.title)}`;
-  $('#btn-home span').textContent = '返回魔方';
-
-  $('#menu').innerHTML = THEMES.map((th, i) => `<button data-i="${i}"><em>${pad2(i)}</em>${esc(L(th.title))}</button>`).join('');
+  $('#mast-wordmark').textContent = L(SITE.title);
+  const themeButtons = THEMES.map((th, i) => '<button type="button" data-i="' + i + '">' + iconHTML(THEME_ICONS[i]) + '<span>' + esc(L(th.title)) + '</span></button>').join('');
+  $('#menu').innerHTML = themeButtons;
+  if (DETAIL_ENABLED) {
+    $('#detail-menu-items').innerHTML = themeButtons;
+    $('#face-tools').hidden = false;
+  }
 }
 
 function renderTheme() {
-  const th = THEMES[state.index];
-
-  $$('#menu button').forEach((b) => b.classList.toggle('on', +b.dataset.i === state.index));
-
-  // home: the theme is named just above the menu; its key figures sit below, to be seen from a distance
-  $('#cap-index').innerHTML = `${pad2(state.index)}<small> / 06</small>`;
-  $('#cap-title').textContent = L(th.title);
-  
-  $('#cap-tagline').textContent = L(th.tagline);
-  const fig = $('#figures');
-  fig.innerHTML = th.stats.map(statHTML).join('');
-  fig.className = `n${th.stats.length}`;
-
-  restart($('#cap'));
-  restart(fig);
-  if (state.mode === 'home') countUp(fig);
-
-  // detail: header at the top, pages at eye level, page tabs in the control band
-  $('#th-index').textContent = pad2(state.index);
-  $('#th-title').textContent = L(th.title);
-  
-  $('#th-tagline').textContent = L(th.tagline);
-  restart($('#thead'));
-  $('#pages').innerHTML = DETAIL_PAGES[state.index].map(p => `<div class="page detail-${p.layout}"><div class="page-body" data-zoom="1">${p.sections.map(sectionHTML).join('')}</div></div>`).join('');
-  $('#tabs').innerHTML = '<button data-step="-1">← 上一页</button><span id="detail-position"></span><button data-step="1">下一页 →</button>';
-  fitPages();
-  showPage(0);
+  $$('#menu button').forEach(button => {
+    const active = Number(button.dataset.i) === state.index;
+    button.classList.toggle('on', active);
+    button.setAttribute('aria-pressed', String(active));
+  });
   renderFace();
 }
 
-// Every page must fit the reader without scrolling. A sparse page may ask to be enlarged
-// (zoom in content.js); any page that would overflow is shrunk until it fits.
-function fitPages() {
-  $$('#pages .page').forEach((page) => {
-    const body = page.firstElementChild;
-    const cs = getComputedStyle(page);
-    const room = page.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom);
-    let zoom = +body.dataset.zoom || 1;
-    body.style.zoom = zoom;
-    for (let i = 0; i < 5; i++) {
-      const wide = body.scrollWidth / body.clientWidth; // a long word pushing a card past the edge
-      const tall = body.getBoundingClientRect().height / stageScale / room;
-      if (wide <= 1.004 && tall <= 1.001) break;
-      zoom /= Math.min(1.6, Math.max(wide, tall) * 1.015);
-      body.style.zoom = zoom;
-    }
-  });
+function toggleDetailMenu(open, restoreFocus = false) {
+  detailMenu.hidden = !open;
+  menuToggle.setAttribute('aria-expanded', String(open));
+  if (open) {
+    detailView.pause();
+    $('button[aria-current="true"]', detailMenu)?.focus({ preventScroll: true });
+  }
+  else if (restoreFocus) menuToggle.focus({ preventScroll: true });
 }
 
-function showPage(n) {
-  const pages=DETAIL_PAGES[state.index],theme=THEMES[state.index];
-  state.page=Math.max(0,Math.min(pages.length-1,n));
-  $$('#pages .page').forEach((el,i)=>{el.classList.toggle('on',i===state.page);el.classList.toggle('before',i<state.page);});
-  $('#page-label').textContent=pages[state.page].label;
-  $('#page-count').textContent=pages.length===1?'主题全览':`${state.page+1} / ${pages.length}`;
-  $('#detail-position').textContent=pages.length===1?'主题全览':`${state.page+1} / ${pages.length}`;
-  $$('#tabs button').forEach(b=>{
-    b.hidden=pages.length===1;
-    b.disabled=+b.dataset.step<0?state.page===0:state.page===pages.length-1;
-  });
-  $('#th-title').textContent=L(theme.title);
-  $('#th-brand').textContent='中国稀土集团 · 创新驱动';
-  $('#th-tagline').textContent=L(theme.tagline);
-  if(state.mode==='detail')countUp($('#pages .page.on'));
+function updateDetailRoute() {
+  const url = new URL(location.href);
+  if (state.mode === 'detail') {
+    const slug = pagesFor(state.detailTheme)[state.page]?.id;
+    url.hash = [THEMES[state.detailTheme].id, slug, detailView.slideId].filter(Boolean).join('/');
+  } else url.hash = '';
+  if (url.href !== location.href) history.replaceState(history.state, '', url);
 }
 
+function renderDetail(direction = 0, slideId) {
+  const pages = pagesFor(state.detailTheme);
+  detailView.render(pages[state.page] ?? emptyPage, {
+    theme: L(THEMES[state.detailTheme].title), pageIndex: pages.length ? state.page : -1, count: pages.length, slideId, direction,
+  });
+  $('#detail-prev').disabled = state.page === 0;
+  $('#detail-next').disabled = state.page >= pages.length - 1;
+  $$('#detail-menu-items button').forEach(button => {
+    button.setAttribute('aria-current', String(Number(button.dataset.i) === state.detailTheme));
+  });
+  updateDetailRoute();
+}
+
+function showPage(page) {
+  const next = Math.max(0, Math.min(pagesFor(state.detailTheme).length - 1, page));
+  if (next === state.page) return;
+  const direction = Math.sign(next - state.page);
+  state.page = next;
+  renderDetail(direction);
+}
+
+function enterDetail(theme, target = '') {
+  if (!DETAIL_ENABLED) return;
+  touched();
+  const [pageId, slideId] = target.split('/');
+  const pages = pagesFor(theme);
+  const page = /^\d+$/.test(pageId) ? Number(pageId) - 1 : pages.findIndex(item => item.id === pageId);
+  state.detailTheme = theme;
+  state.page = Math.max(0, Math.min(pages.length - 1, page));
+  setMode('detail');
+  toggleDetailMenu(false);
+  renderDetail(0, slideId);
+}
+
+function openFaceDetail() {
+  enterDetail(state.index, faceFor(state.index, state.face).target);
+}
+
+function readDetailRoute() {
+  const [id, page, slide] = location.hash.slice(1).split('/');
+  const theme = THEMES.findIndex(item => item.id === id);
+  if (theme >= 0) enterDetail(theme, [page, slide].filter(Boolean).join('/'));
+  else if (state.mode === 'detail') setMode('home');
+}
+
+let renderedTopic;
 function renderFace() {
-  const face=FACE_PAGES[state.index][state.face];
-  $('#cap-tagline').textContent=face.summary;
+  const topic = `${state.index}/${state.face}`;
+  if (topic === renderedTopic) return;
+  renderedTopic = topic;
+  const face = faceFor(state.index, state.face);
+  const count = topicCount(state.index);
+  $('#home-topic-count').textContent = `${pad2(state.face)} / ${pad2(count - 1)}`;
+  $('#topic-prev').disabled = $('#topic-next').disabled = count === 1;
+  const heading = $('#home-topic-title');
+  heading.textContent = face.title;
+  renderHomeContent($('#home-topic-body'), face, pagesFor(state.index), homeFor(state.index).story, reportImageError, heading);
 }
 
 // Theme changes are serialized; the latest requested theme wins while animating.
-let cube, lastTouch=0, themeRequest=0;
+let cube, lastTouch=0, themeRequest=0, faceRequest=0;
+let pendingFace = null;
 const activePointers=new Set();
 const demo={active:true,turns:0,nextAt:Infinity,working:false,generation:0};
 async function selectTheme(index,{automatic=false}={}) {
   const request=++themeRequest;
   if(!automatic)touched();
+  faceRequest++;
+  pendingFace = null;
   stage.dataset.pending='true';
-  while(cube.busy) { await new Promise(r=>setTimeout(r,40)); if(request!==themeRequest)return; }
+  while(cube.busy || stage.dataset.phase === 'drag') {
+    await new Promise(resolve => setTimeout(resolve,40));
+    if(request!==themeRequest)return;
+  }
   if(request!==themeRequest)return;
-  await cube.switchTheme(()=>{
-    state.index=index;state.face=0;state.page=0;
-    faceCanvases.forEach((_,i)=>drawFace(i));renderTheme();
+  await cube.switchTheme(topicCount(index), () => {
+    state.index = index;
+    state.face = 0;
+    drawCubeFaces();
+    renderTheme();
   });
-  if(request===themeRequest)stage.dataset.pending='false';
+  if (request !== themeRequest) return;
+  stage.dataset.pending = 'false';
 }
+
 function setMode(mode) {
-  if(state.mode===mode)return;
-  if(mode==='detail' && (cube.busy || stage.dataset.pending==='true'))return;
-  state.mode=mode;stage.dataset.mode=mode;cube.setPose(mode);
-  if(mode==='detail'){showPage(0);}
-  else {restart($('#cap'));restart($('#figures'));countUp($('#figures'));}
+  if (!DETAIL_ENABLED || state.mode === mode) return;
+  const detail = mode === 'detail';
+  state.mode = mode;
+  stage.dataset.mode = mode;
+  reader.inert = !detail;
+  $('#detail-controls').hidden = !detail;
+  $('#exhibit-console').inert = detail;
+  $('#menu').inert = detail;
+  cube.setPose(mode);
+  if (!detail) {
+    detailView.pause();
+    toggleDetailMenu(false);
+    updateDetailRoute();
+
+  }
 }
 function touched(){
   lastTouch=performance.now();
@@ -264,8 +233,9 @@ async function advanceDemo(){
   demo.working=true;const generation=demo.generation;
   demo.nextAt=performance.now()+DEMO_INTERVAL;
   try{
-    if(demo.turns<2){
-      const completed=await cube.goTo((cube.front+1)%6,{duration:.7,automatic:true});
+    const count = topicCount(state.index);
+    if (count > 1 && demo.turns < 2) {
+      const completed = await cube.goTo((cube.front + 1) % count, {duration:.7, automatic:true, direction:1});
       if(completed&&demo.active&&generation===demo.generation)demo.turns++;
     }else{
       await selectTheme((state.index+1)%THEMES.length,{automatic:true});
@@ -275,7 +245,8 @@ async function advanceDemo(){
 }
 function heartbeat(){
   const now=performance.now();
-  if(!demo.active&&!activePointers.size&&now-lastTouch>=IDLE_AFTER){
+  const timeout = state.mode === 'detail' ? READER_IDLE_AFTER : IDLE_AFTER;
+  if(!demo.active&&!activePointers.size&&now-lastTouch>=timeout){
     demo.active=true;demo.turns=0;demo.generation++;
     demo.nextAt=now+DEMO_INTERVAL;stage.dataset.idle='true';
     if(state.mode==='detail')setMode('home');
@@ -283,16 +254,31 @@ function heartbeat(){
   if(demo.active&&now>=demo.nextAt)void advanceDemo();
 }
 
-function turnFace(step) {
+async function stepFace(step) {
   touched();
-  if(state.mode!=='home'||cube.busy||cube.check().dragging||stage.dataset.pending==='true')return;
-  void cube.goTo((cube.front+step+6)%6,{duration:.7});
+  if (state.mode !== 'home' || stage.dataset.pending === 'true' || stage.dataset.phase === 'drag') return;
+  const count = topicCount(state.index);
+  if (count < 2) return;
+  const request = ++faceRequest;
+  const index = ((pendingFace ?? cube.front) + step + count) % count;
+  pendingFace = index;
+  try {
+    while (cube.busy) {
+      await new Promise(resolve => setTimeout(resolve, 32));
+      if (request !== faceRequest || state.mode !== 'home' || stage.dataset.pending === 'true' ||
+          stage.dataset.phase === 'drag') return;
+    }
+    await cube.goTo(index, {duration:.7, direction:step});
+  } finally {
+    if (request === faceRequest) pendingFace = null;
+  }
 }
+
 function bind() {
   let grip=null;
   stage.addEventListener('pointerdown',e=>{
     activePointers.add(e.pointerId);touched();
-    if(state.mode!=='home'||e.target.closest('button,#reader')||stage.dataset.pending==='true')return;
+    if(state.mode!=='home'||e.target.closest('button,#reader,#exhibit-console')||stage.dataset.pending==='true')return;
     if(!cube.hit(e.clientX,e.clientY)||!cube.beginDrag())return;
     grip={id:e.pointerId,x:e.clientX,y:e.clientY};stage.setPointerCapture(e.pointerId);
   });
@@ -308,57 +294,148 @@ function bind() {
   };
   stage.addEventListener('pointerup',release);stage.addEventListener('pointercancel',release);
   stage.addEventListener('lostpointercapture',release);
-  const reader=$('#reader');let start=null;
-  reader.addEventListener('pointerdown',e=>{start={x:e.clientX,y:e.clientY};});
-  reader.addEventListener('pointercancel',()=>{start=null;});
-  reader.addEventListener('pointerup',e=>{
-    if(!start)return;const dx=(e.clientX-start.x)/stageScale,dy=(e.clientY-start.y)/stageScale;start=null;
-    if(Math.abs(dx)>120&&Math.abs(dx)>Math.abs(dy)*1.5)showPage(state.page+(dx<0?1:-1));
+  $('#menu').addEventListener('click', e => {
+    const button = e.target.closest('button[data-i]');
+    if (button && Number(button.dataset.i) !== state.index) void selectTheme(Number(button.dataset.i));
   });
-  $('#menu').addEventListener('click',e=>{const b=e.target.closest('button[data-i]');if(b)selectTheme(+b.dataset.i);});
-  $('#tabs').addEventListener('click',e=>{const b=e.target.closest('button[data-step]');if(b)showPage(state.page+Number(b.dataset.step));});
-  $('#cube-prev').addEventListener('click',()=>turnFace(-1));
-  $('#cube-next').addEventListener('click',()=>turnFace(1));
-  $('#btn-detail').addEventListener('click',()=>setMode('detail'));
-  $('#btn-home').addEventListener('click',()=>setMode('home'));
-  window.addEventListener('keydown',e=>{
-    touched();if(e.target.closest('button') && e.key==='Enter')return;
-    if(e.key==='Escape')setMode('home');
-    if(e.key==='Enter')setMode(state.mode==='home'?'detail':'home');
-    if(!e.key.startsWith('Arrow'))return;e.preventDefault();
-    if(state.mode==='detail'){showPage(state.page+(['ArrowLeft','ArrowUp'].includes(e.key)?-1:1));return;}
-    if(e.key==='ArrowLeft'||e.key==='ArrowRight')turnFace(e.key==='ArrowLeft'?-1:1);
+  $('#topic-prev').addEventListener('click', () => void stepFace(-1));
+  $('#topic-next').addEventListener('click', () => void stepFace(1));
+  if (DETAIL_ENABLED) bindDetail();
+  window.addEventListener('keydown', e => {
+    touched();
+    if (e.target.closest('button') && (e.key === 'Enter' || e.key === ' ')) return;
+    if (e.key === 'Escape') {
+      if (DETAIL_ENABLED && !detailMenu.hidden) toggleDetailMenu(false, true);
+      else if (DETAIL_ENABLED) setMode('home');
+      return;
+    }
+    if (!detailMenu.hidden) return;
+    if (DETAIL_ENABLED && e.key === 'Enter' && state.mode === 'home') openFaceDetail();
+    if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+    e.preventDefault();
+    const step = e.key === 'ArrowLeft' ? -1 : 1;
+    if (state.mode === 'detail') showPage(state.page + step);
+    else void stepFace(step);
   });
   stage.addEventListener('wheel',touched,{passive:true});
   const contactEnd=e=>{if(activePointers.delete(e.pointerId))touched();};
   window.addEventListener('pointerup',contactEnd);
   window.addEventListener('pointercancel',contactEnd);
   stage.addEventListener('contextmenu',e=>e.preventDefault());
-  window.addEventListener('resize',()=>{fitStage();fitPages();});
+  window.addEventListener('resize',fitStage);
+}
+
+function bindDetail() {
+  stage.addEventListener('pointerdown', event => {
+    if (!detailMenu.hidden && !event.target.closest('#detail-menu, #detail-menu-toggle')) toggleDetailMenu(false);
+  });
+  let start = null;
+  reader.addEventListener('pointerdown', e => {
+    if (!detailMenu.hidden || start || e.target.closest('button, summary')) return;
+    start = { id: e.pointerId, x: e.clientX, y: e.clientY, carousel: detailView.isCarousel(e.target) };
+  });
+  window.addEventListener('pointercancel', e => {
+    if (start?.id === e.pointerId) start = null;
+  });
+  window.addEventListener('pointerup', e => {
+    if (start?.id !== e.pointerId) return;
+    const gesture = start;
+    start = null;
+    if (state.mode !== 'detail') return;
+    const dx = (e.clientX - gesture.x) / stageScale;
+    const dy = (e.clientY - gesture.y) / stageScale;
+    if (Math.abs(dx) > 115 && Math.abs(dx) > Math.abs(dy) * 1.5) {
+      const direction = dx < 0 ? 1 : -1;
+      if (gesture.carousel) detailView.step(direction);
+      else showPage(state.page + direction);
+    }
+  });
+  menuToggle.addEventListener('click', () => toggleDetailMenu(detailMenu.hidden, true));
+  detailMenu.addEventListener('click', e => {
+    const button = e.target.closest('button[data-i]');
+    if (!button) return;
+    const theme = Number(button.dataset.i);
+    if (theme !== state.detailTheme) enterDetail(theme);
+    toggleDetailMenu(false, true);
+  });
+  $('#detail-prev').addEventListener('click', () => showPage(state.page - 1));
+  $('#detail-next').addEventListener('click', () => showPage(state.page + 1));
+  $('#btn-detail').addEventListener('click',openFaceDetail);
+  $('#detail-home').addEventListener('click', () => setMode('home'));
+  window.addEventListener('hashchange', readDetailRoute);
+}
+
+// ------------------------------------------------------------------ local folder diagnostics
+function updateFolderNotice() {
+  const notice = $('#folder-notice');
+  notice.hidden = !detailContent.issues.length;
+  $('#folder-issue-toggle').textContent = '资料检查 · ' + detailContent.issues.length + ' 项提示';
+  const lines = detailContent.issues.map(issue => {
+    const item = document.createElement('li');
+    item.textContent = issue.file + '：' + issue.message;
+    return item;
+  });
+  $('#folder-issue-list').replaceChildren(...lines);
+}
+
+function reportImageError(src) {
+  const file = decodeURIComponent(new URL(src, location.href).pathname.slice('/media/'.length));
+  if (detailContent.issues.some(issue => issue.file === file)) return;
+  detailContent.issues.push({ file, message: '浏览器无法解码图片。请用正常的原图替换，然后刷新。' });
+  updateFolderNotice();
+}
+
+async function readFolder() {
+  try {
+    const response = await fetch('/api/exhibit-content', { cache: 'no-store' });
+    if (!response.ok) throw new Error('Local folder request failed');
+    const data = await response.json();
+    if (!data.themes || !data.home || !Array.isArray(data.issues)) throw new Error('Invalid folder response');
+    detailContent = data;
+  } catch {
+    detailContent.issues.push({ file: '本地资料服务', message: '当前无法读取。请双击启动展项，打开本地预览地址后刷新。' });
+  }
+  updateFolderNotice();
 }
 
 // ------------------------------------------------------------------ boot
 async function boot() {
   fitStage();
   renderChrome();
-  const imgs = await Promise.all(FACE_SRC.map(loadImage));
-  imgs.forEach((im, i) => { faceImages[i] = im; });
-  if (document.fonts?.ready) await Promise.race([document.fonts.ready, new Promise((r) => setTimeout(r, 1500))]);
-  THEMES.forEach((_, i) => drawFace(i));
-  cube = createCube($('#gl'), faceCanvases, 0);
+  const [background] = await Promise.all([loadImage(BACKGROUND), readFolder()]);
+  const capacity = Math.max(...THEMES.map((_, index) => topicCount(index)));
+  for (let index = 0; index < capacity; index++) {
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = FACE_TEXTURE_SIZE;
+    cubeFaces.push({ canvas, accents: 0 });
+  }
+  drawCubeFaces();
+  cube = createCube($('#gl'), cubeFaces, topicCount(state.index), background);
+  cube.cameraBloomEnabled = true;
   cube.onFace(i=>{state.face=i;renderFace();});
-  cube.onPhase(phase=>{stage.dataset.phase=phase;$('#btn-detail').disabled=phase!=='idle';});
-  window.__kiosk = { snapshot:()=>({theme:state.index,face:cube.front,detail:state.page,mode:state.mode,title:state.mode==='detail'?L(THEMES[state.index].title):FACE_PAGES[state.index][cube.front].title,detailPages:DETAIL_PAGES[state.index].length,motifs:FACE_MOTIFS[state.index]}), faceImages:()=>faceCanvases.map(c=>c.toDataURL()), demo:()=>({active:demo.active,turns:demo.turns,working:demo.working,nextIn:Math.max(0,demo.nextAt-performance.now()),inactiveFor:performance.now()-lastTouch}) };
+  cube.onPhase(phase => {
+    stage.dataset.phase = phase;
+    if (DETAIL_ENABLED) $('#btn-detail').disabled = phase !== 'idle';
+  });
+  window.__kiosk = { snapshot:()=>{
+    const detail = state.mode === 'detail';
+    const theme = detail ? state.detailTheme : state.index;
+    return {theme,face:state.face,topicCount:topicCount(theme),detail:state.page,mode:state.mode,title:detail?L(THEMES[theme].title):faceFor(theme, state.face).title,detailPages:pagesFor(theme).length};
+  }, faceImages:()=>cubeFaces.slice(0,topicCount(state.index)).map(({canvas})=>canvas.toDataURL()), demo:()=>({active:demo.active,turns:demo.turns,working:demo.working,nextIn:Math.max(0,demo.nextAt-performance.now()),inactiveFor:performance.now()-lastTouch}) };
   window.__cube = cube; // for diagnostics
-  // the cube follows the same height reference as the rest of the layout (see --band in styles.css)
-  const band = parseFloat(getComputedStyle(stage).getPropertyValue('--band')) || 2400;
-  cube.setLayout(1200, 1200);
+  cube.setLayout(1246, 1246);
   fitStage();
   bind();
+  $('#folder-issue-toggle').addEventListener('click', event => {
+    const issues = $('#folder-issues');
+    issues.hidden = !issues.hidden;
+    event.currentTarget.setAttribute('aria-expanded', String(!issues.hidden));
+  });
   renderTheme();
   stage.classList.add('ready');
   lastTouch=performance.now();demo.nextAt=lastTouch+DEMO_INTERVAL;stage.dataset.idle='true';
 
+  if (DETAIL_ENABLED) readDetailRoute();
   setInterval(heartbeat, 100);
 }
 boot();

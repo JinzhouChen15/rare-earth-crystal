@@ -49,12 +49,13 @@ void main() {
 uniform sampler2D t0, t1, t2, t3; uniform float uStrength; varying vec2 vUv;
 float hash(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
 void main() {
-  vec3 g = texture2D(t0, vUv).rgb * 0.55 + texture2D(t1, vUv).rgb * 0.45
-         + texture2D(t2, vUv).rgb * 0.38 + texture2D(t3, vUv).rgb * 0.32;
+  // Favor compact halos. The wide levels only soften the farthest falloff.
+  vec3 g = texture2D(t0, vUv).rgb * 0.73 + texture2D(t1, vUv).rgb * 0.52
+         + texture2D(t2, vUv).rgb * 0.15 + texture2D(t3, vUv).rgb * 0.035;
   g *= uStrength * vec3(0.76, 0.90, 1.0);
   g = 1.0 - exp(-g);                // soft shoulder instead of clipping
   g = pow(g, vec3(0.85));           // a little toward display space
-  g += (hash(gl_FragCoord.xy) - 0.5) / 255.0; // dither: no banding in the wide, dim falloff
+  g += (hash(gl_FragCoord.xy) - 0.5) * smoothstep(0.0, .025, g.b) / 255.0; // dither: no banding in the wide, dim falloff
   g = max(g, 0.0);
   gl_FragColor = vec4(g, clamp(max(g.r, max(g.g, g.b)), 0.0, 1.0));
 }`,

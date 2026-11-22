@@ -3,67 +3,85 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
-<title>创新驱动 · 晶格空间 R02</title>
+<title>智汇沃土 · 创新驱动 · 文件夹资料版</title>
 <link rel="stylesheet" href="styles.css">
 <link rel="stylesheet" href="crystal.css">
+<link rel="stylesheet" href="exhibit-blue.css">
+<link rel="stylesheet" href="exhibit-85.css">
+<link rel="stylesheet" href="detail-85.css">
 <link rel="icon" href="data:,">
 </head>
 <body>
 <!--
-  Designed at 2160 × 3840 for an 86" floor-standing portrait screen (about 107 × 190 cm, 20 px per cm).
+  Designed at 2160 × 3840 for an 85" floor-standing portrait screen (about 107 × 190 cm, 20 px per cm).
   The page is laid out by height above the floor (see the zone notes in styles.css):
   top = read from across the hall · middle = eye level · band = hand height · bottom = nothing to touch.
   The stage scales to fit any window.
 -->
 <div id="stage" data-mode="home" data-lang="zh">
   <div id="bg"></div>
-  <div id="architecture" aria-hidden="true"></div>
-  <div id="floor-light" aria-hidden="true"></div>
   <div id="glow"></div>
   <canvas id="gl"></canvas>
-  <button id="cube-prev" class="cube-arrow" aria-label="魔方上一面"><svg viewBox="0 0 32 48" aria-hidden="true"><path d="M23 8 7 24l16 16"/></svg></button>
-  <button id="cube-next" class="cube-arrow" aria-label="魔方下一面"><svg viewBox="0 0 32 48" aria-hidden="true"><path d="m9 8 16 16L9 40"/></svg></button>
+  <nav id="menu" aria-label="一级主题"></nav>
 
   <!-- TOP · seen from across the hall, never touched -->
   <header id="mast">
     <div id="brand"></div>
-    <h1 id="mast-title"></h1>
+    <h1 id="mast-title">
+      <span class="mast-prefix">智汇沃土</span>
+      <span id="mast-wordmark"></span>
+    </h1>
   </header>
-  <header id="thead">
-    <div id="th-brand"></div>
-    <div id="th-row">
-      <div id="th-index"></div>
-      <div id="th-names"><h2 id="th-title"></h2></div>
-    </div>
-    <p id="th-tagline"></p>
-  </header>
+  <section id="reader" aria-label="主题内容" inert></section>
 
-  <!-- EYE LEVEL · detail pages are read here (on the home screen this is where the cube is) -->
-  <section id="reader">
-    <div id="page-label"></div>
-    <div id="page-count"></div>
-    <div id="pages"></div>
-  </section>
+  <nav id="detail-controls" aria-label="主题浏览" hidden>
+    <button id="detail-prev" class="side-control side-prev" type="button" aria-label="上一页">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5-7 7 7 7"/></svg>
+    </button>
+    <div class="side-right">
+      <button id="detail-next" class="side-control" type="button" aria-label="下一页">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg>
+      </button>
+      <button id="detail-menu-toggle" class="side-control side-menu-toggle" type="button" aria-label="切换主题" aria-expanded="false" aria-controls="detail-menu">
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <rect x="3" y="3" width="4" height="4" rx=".5"/><rect x="10" y="3" width="4" height="4" rx=".5"/><rect x="17" y="3" width="4" height="4" rx=".5"/>
+          <rect x="3" y="10" width="4" height="4" rx=".5"/><rect x="10" y="10" width="4" height="4" rx=".5"/><rect x="17" y="10" width="4" height="4" rx=".5"/>
+          <rect x="3" y="17" width="4" height="4" rx=".5"/><rect x="10" y="17" width="4" height="4" rx=".5"/><rect x="17" y="17" width="4" height="4" rx=".5"/>
+        </svg>
+      </button>
+      <button id="detail-home" class="side-control side-home" type="button" aria-label="返回魔方首页">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m3 10 9-7 9 7M6 9v11h12V9m-8 11v-6h4v6"/></svg>
+        <span>返回</span>
+      </button>
+    </div>
+    <div id="detail-menu" hidden>
+      <h2>切换主题</h2>
+      <div id="detail-menu-items"></div>
+    </div>
+  </nav>
 
   <!-- HAND HEIGHT · every control lives in this band, in the same place on both screens -->
-  <div id="face-tools"><button id="btn-detail">详情页面 <span>↗</span></button></div>
-  <div id="cap">
-    <div id="cap-row"><span id="cap-index"></span><h2 id="cap-title"></h2></div>
-    <p id="cap-tagline"></p>
-  </div>
-  <nav id="menu" aria-label="探索主题"></nav>
-  <div id="row2">
-    <div id="row2-left">
+  <section id="exhibit-console" aria-labelledby="home-topic-title">
+    <header class="home-topic-header">
+      <h2 id="home-topic-title" aria-live="polite"></h2>
+      <nav class="home-face-nav" aria-label="切换二级内容">
+        <button id="topic-prev" type="button" aria-label="上一项">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5-7 7 7 7"/></svg>
+        </button>
+        <span id="home-topic-count"></span>
+        <button id="topic-next" type="button" aria-label="下一项">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg>
+        </button>
+      </nav>
+    </header>
+    <div id="home-topic-body"></div>
+    <div id="face-tools" hidden><button id="btn-detail" type="button">查看详情 <span aria-hidden="true">↗</span></button></div>
+  </section>
 
-      <button id="btn-home"><svg viewBox="0 0 24 24"><path d="M4 11l8-7 8 7v9h-5v-6H9v6H4z"/></svg><span></span></button>
-    </div>
-    <div id="tabs"></div>
-
-  </div>
-
-  <!-- LOW · nothing here needs to be touched or read up close -->
-  <div id="figures"></div>
-
+  <aside id="folder-notice" aria-label="资料读取提示" hidden>
+    <button id="folder-issue-toggle" type="button" aria-controls="folder-issues" aria-expanded="false"></button>
+    <div id="folder-issues" hidden><ul id="folder-issue-list"></ul></div>
+  </aside>
 </div>
 <script src="dist/app.js"></script>
 </body>

@@ -1,6 +1,5 @@
+.DS_Store
 node_modules/
+__pycache__/
 output/
 .playwright-cli/
-.DS_Store
-*.zip
-.env*

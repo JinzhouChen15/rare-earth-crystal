@@ -1,46 +1,200 @@
-import { THEMES } from './content.js';
-
-// Theme-level editorial views; keep the customer's supplied facts together.
-// The cube's six browsing faces are deliberately independent of these pages.
-const [talent,platform,system,bio,standard,results]=THEMES;
-const heading=(t,s)=>({type:'heading',t,s});
-const row=(...items)=>({type:'row',items});
-const photo=(source,h,grow=1)=>({...source,h,grow});
-const page=(label,layout,sections)=>({label,layout,sections});
-const talentCards=talent.pages[1].sections[0];
-const talentInitiatives={...talentCards,items:talentCards.items.map((item,i)=>i===1?{...item,d:{zh:item.d.zh+'通过项目合作与柔性引才，引进博士后团队 1 个。'}}:item)};
-
-export const DETAIL_PAGES = [
-  [page('人才结构 · 培育机制','talent',[
-    talent.pages[0].sections[0],
-    heading('人才培育与引进','培养、引进、联培、激励协同推进'),
-    talentInitiatives,
-  ])],
-  [page('协同创新 · 全国布局','platform',[
-    ...platform.pages[0].sections,
-    row(photo(platform.pages[1].sections[0],480,1.15),{...platform.pages[1].sections[1],grow:1,center:true}),
-  ])],
-  [page('制度保障 · 核心技术','system',[
-    ...system.pages[0].sections,
-    ...system.pages[1].sections,
-  ])],
-  [page('技术突破 · 工业应用 · 成果评价','biomining',[
-    bio.pages[0].sections[0],
-    row({...photo(bio.pages[1].sections[0],430,1.55),fit:'contain',pos:'50% 50%'},{type:'stats',cols:1,grow:.8,items:bio.stats}),
-    bio.pages[0].sections[1],
-  ])],
-  [page('标准研制 · 循环利用 · 行业荣誉','standard',[
-    ...standard.pages[0].sections,
-    row(photo(standard.pages[1].sections[0].items[0],550,1.05),{...standard.pages[1].sections[0].items[1],grow:1,center:true}),
-  ])],
-  [
-    page('稀土领域 · 产业化成果','results',[
-      {type:'stats',cols:3,items:results.stats},
-      ...results.pages[0].sections,
-    ]),
-    page('跨界应用 · 国产替代','applications',[
-      heading('材料创新，拓展应用边界','生物医药 · 半导体 · 新能源'),
-      {...results.pages[1].sections[0],cols:1},
-    ]),
-  ],
+// Keys, rather than page positions, keep home shortcuts attached when pages are reordered.
+export const FACE_DETAIL_TARGETS = [
+  ['people', 'development', 'people', 'development', 'development', 'people'],
+  ['network', 'research', 'research', 'research', 'network', 'network'],
+  ['policy', 'policy', 'technology', 'technology', 'cases/biomining', 'cases/standard'],
 ];
+const safe = value => String(value ?? '').replace(/[&<>"']/g, char =>
+  ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]);
+const number = n => String(n).padStart(2, '0');
+
+function slideHTML(slide) {
+  const photo = slide.image ? `<figure class="reader-photo">
+    <div class="reader-photo-frame">
+      <img src="${safe(slide.image)}" alt="${safe(slide.caption || slide.title)}"
+        draggable="false"${slide.rotation ? ` style="--photo-turn:${slide.rotation}deg"` : ''}>
+    </div>
+    ${slide.caption ? `<figcaption>${safe(slide.caption)}</figcaption>` : ''}
+  </figure>` : `<figure class="reader-photo" aria-hidden="true">
+    <div class="reader-photo-frame is-placeholder"></div>
+  </figure>`;
+  return `<div class="reader-slide">
+    ${photo}<div class="reader-slide-copy">
+      ${slide.title ? `<h3>${safe(slide.title)}</h3>` : ''}
+      ${slide.text ? `<p>${safe(slide.text)}</p>` : ''}
+    </div>
+  </div>`;
+}
+
+function metricsHTML(items) {
+  if (!items.length) return '';
+  return `<section class="reader-metrics" aria-label="关键数据与概念">
+    ${items.map(item => `<div><strong>${safe(item.value)}</strong>${item.unit ? `<span class="reader-unit">${safe(item.unit)}</span>` : ''}
+      ${item.note ? `<p>${safe(item.note)}</p>` : ''}</div>`).join('')}
+  </section>`;
+}
+
+function newsHTML(items) {
+  if (!items.length) return '';
+  return `<section class="reader-news" aria-labelledby="reader-news-title">
+    <h3 id="reader-news-title">专题要点</h3>
+    ${items.map(item => item.body
+      ? `<details class="reader-news-item"><summary>${safe(item.title)}<i aria-hidden="true"></i></summary><p>${safe(item.body)}</p></details>`
+      : `<div class="reader-news-item is-static">${safe(item.title)}</div>`).join('')}
+  </section>`;
+}
+
+const arrow = direction => `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${direction < 0 ? 'm15 5-7 7 7 7' : 'm9 5 7 7-7 7'}"/></svg>`;
+const controls = `<div class="reader-carousel-controls">
+  <div class="reader-carousel-nav">
+    <button type="button" data-slide-step="-1" aria-label="上一组图文">${arrow(-1)}</button>
+    <output data-slide-count></output>
+    <button type="button" data-slide-step="1" aria-label="下一组图文">${arrow(1)}</button>
+  </div>
+  <button type="button" class="reader-play" data-slide-play aria-pressed="false">自动播放</button>
+</div>`;
+
+export function createDetailReader(host, { onActivity, onSlide, onImageError }) {
+  let page;
+  let index = 0;
+  let playing = false;
+  let timer;
+  const interval = 8000;
+  const find = selector => host.querySelector(selector);
+
+  function pause() {
+    clearTimeout(timer);
+    playing = false;
+    updatePlay();
+  }
+
+  function updatePlay() {
+    const button = find('[data-slide-play]');
+    if (!button) return;
+    button.textContent = playing ? '暂停播放' : '自动播放';
+    button.setAttribute('aria-pressed', String(playing));
+    find('.reader-carousel-frame').setAttribute('aria-live', playing ? 'off' : 'polite');
+  }
+
+  function showSlide() {
+    const frame = find('.reader-carousel-frame');
+    const slide = page.slides[index];
+    frame.innerHTML = slideHTML(slide);
+    const image = frame.querySelector('img');
+    image?.addEventListener('error', () => {
+      onImageError(slide.image);
+      if (!image.isConnected) return;
+      const figure = image.closest('figure');
+      figure.setAttribute('aria-hidden', 'true');
+      image.parentElement.classList.add('is-placeholder');
+      figure.querySelector('figcaption')?.remove();
+      image.remove();
+    });
+    const count = find('[data-slide-count]');
+    if (count) count.textContent = `图文 ${number(index + 1)} / ${number(page.slides.length)}`;
+  }
+
+  function step(direction, automatic = false) {
+    if (!page || page.slides.length < 2) return;
+    if (!automatic) {
+      onActivity();
+      pause();
+    }
+    index = (index + direction + page.slides.length) % page.slides.length;
+    showSlide();
+    onSlide();
+  }
+
+  function schedule() {
+    timer = setTimeout(() => {
+      if (!playing) return;
+      step(1, true);
+      schedule();
+    }, interval);
+  }
+
+  function pinNewsLayout() {
+    const news = find('.reader-news');
+    if (!find('.reader-carousel') || news.style.marginTop) return;
+    const metrics = find('.reader-metrics');
+    const margin = getComputedStyle(news).marginTop;
+    if (metrics) {
+      metrics.style.minHeight = getComputedStyle(metrics).height;
+      metrics.style.flexGrow = '0';
+    }
+    news.style.marginTop = margin;
+  }
+
+  host.addEventListener('click', event => {
+    if (event.target.closest('.reader-news-item summary')) pinNewsLayout();
+    const direction = event.target.closest('[data-slide-step]');
+    if (direction) return step(Number(direction.dataset.slideStep));
+    if (event.target.closest('[data-slide-play]')) {
+      onActivity();
+      if (playing) pause();
+      else {
+        playing = true;
+        updatePlay();
+        schedule();
+      }
+    }
+  });
+  host.addEventListener('toggle', event => {
+    if (!event.target.matches('.reader-news-item') || find('.reader-news-item[open]')) return;
+    find('.reader-news').style.removeProperty('margin-top');
+    const metrics = find('.reader-metrics');
+    metrics?.style.removeProperty('min-height');
+    metrics?.style.removeProperty('flex-grow');
+  }, true);
+  host.addEventListener('pointerdown', event => {
+    if (!event.target.closest('[data-slide-play]')) pause();
+  });
+  host.addEventListener('keydown', event => {
+    if (!event.target.closest('[data-slide-play]') && ['Enter', ' '].includes(event.key)) pause();
+    if (!isCarousel(event.target) || !['ArrowLeft', 'ArrowRight'].includes(event.key)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    step(event.key === 'ArrowRight' ? 1 : -1);
+  });
+  host.addEventListener('scroll', event => {
+    if (!event.target.classList?.contains('reader-scroll')) return;
+    onActivity();
+    pause();
+  }, true);
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) pause();
+  });
+
+  function isCarousel(target) {
+    return Boolean(page?.slides.length > 1 && target.closest('.reader-carousel'));
+  }
+
+  function render(next, { theme, pageIndex, count, slideId, direction = 0 }) {
+    pause();
+    page = next;
+    index = Math.max(0, page.slides.findIndex(slide => slide.id === slideId));
+    host.style.setProperty('--page-entry-x', `${direction * 44}px`);
+    host.innerHTML = `<div class="reader-scroll" tabindex="0" aria-label="可上下滚动的主题正文">
+      <article class="topic-page" aria-labelledby="topic-title">
+        <header class="topic-heading">
+          <div class="topic-context"><span>${safe(theme)}</span>
+            <span class="topic-count" aria-label="主题第 ${pageIndex + 1} 页，共 ${count} 页">${number(pageIndex + 1)} <i>/</i> ${number(count)}</span></div>
+          <h2 id="topic-title">${safe(page.title)}</h2>
+        </header>
+        ${page.slides.length ? `<section class="reader-carousel" aria-label="专题图文">
+          <div class="reader-carousel-frame" aria-live="polite"></div>
+          ${page.slides.length > 1 ? controls : ''}
+        </section>` : ''}
+        ${metricsHTML(page.highlights)}
+        ${newsHTML(page.stories)}
+      </article>
+    </div>`;
+    if (page.slides.length) showSlide();
+  }
+
+  return {
+    render, pause, step, isCarousel,
+    get slideId() { return index > 0 ? page.slides[index]?.id : ''; },
+    get isPlaying() { return playing; },
+  };
+}

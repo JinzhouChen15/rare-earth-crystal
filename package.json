@@ -4,7 +4,7 @@
   "description": "",
   "scripts": {
     "build": "esbuild src/main.js --bundle --minify --format=iife --loader:.jpg=dataurl --outfile=dist/app.js",
-    "serve": "python3 -m http.server 4175 --bind 127.0.0.1",
+    "serve": "python3 -B serve_exhibit.py",
     "test:gesture": "esbuild scripts/check-gesture-plan.mjs --bundle --platform=node --format=cjs --outfile=output/gesture-check.cjs && node output/gesture-check.cjs"
   },
   "keywords": [],
