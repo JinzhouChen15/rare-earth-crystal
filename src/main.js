@@ -7,7 +7,6 @@ import { faceMarks } from './face-marks.js';
 import { renderHomeContent } from './home-content.js';
 
 const BACKGROUND = 'assets/exhibit-85-background.png';
-const DETAIL_ENABLED = false;
 
 // ---- timing (seconds) ----
 const IDLE_AFTER = 30000;
@@ -19,7 +18,6 @@ const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 
 const state = { lang: 'zh', mode: 'home', index: 0, face: 0, detailTheme: 0, page: 0 };
 const L = (o) => (o == null ? '' : typeof o === 'string' ? o : o[state.lang] ?? o.zh);
-const pad2 = (n) => String(n + 1).padStart(2, '0');
 
 // ------------------------------------------------------------------ stage
 const stage = $('#stage');
@@ -42,9 +40,11 @@ function faceFor(theme, face) {
     target: data?.target || page?.id || FACE_DETAIL_TARGETS[theme][face] || '',
   };
 }
-const detailView = DETAIL_ENABLED ? createDetailReader(reader, {
+const photoZoom = $('#photo-zoom');
+const detailButton = $('#btn-detail');
+const detailView = createDetailReader(reader, {
   onActivity: touched, onSlide: updateDetailRoute, onImageError: reportImageError,
-}) : null;
+});
 const emptyPage = {
   title: '本主题暂无可用页面',
   slides: [{ id: 'empty', text: '请检查展项资料中的分页文件夹，修正后刷新展项。' }],
@@ -87,25 +87,44 @@ function renderChrome() {
   $('#mast-wordmark').textContent = L(SITE.title);
   const themeButtons = THEMES.map((th, i) => '<button type="button" data-i="' + i + '">' + iconHTML(THEME_ICONS[i]) + '<span>' + esc(L(th.title)) + '</span></button>').join('');
   $('#menu').innerHTML = themeButtons;
-  if (DETAIL_ENABLED) {
-    $('#detail-menu-items').innerHTML = themeButtons;
-    $('#face-tools').hidden = false;
-  }
+  $('#detail-menu-items').innerHTML = themeButtons;
+  $('#theme-shortcuts').innerHTML = THEMES.map((theme, index) =>
+    `<button type="button" data-i="${index}" aria-label="${esc(L(theme.title))}" title="${esc(L(theme.title))}">${iconHTML(THEME_ICONS[index])}</button>`).join('');
 }
 
+const innovationShortcuts = ['policy', 'technology', 'results'];
+
 function renderTheme() {
-  $$('#menu button').forEach(button => {
+  $$('#menu button, #theme-shortcuts button').forEach(button => {
     const active = Number(button.dataset.i) === state.index;
     button.classList.toggle('on', active);
     button.setAttribute('aria-pressed', String(active));
   });
+  const stats = $('#home-stats');
+  stats.innerHTML = (homeFor(state.index).stats ?? []).map(({ v, u, l }) =>
+    `<div><dt>${esc(l)}</dt><dd>${esc(v)}${u ? `<small>${esc(u)}</small>` : ''}</dd></div>`).join('');
+  stats.hidden = !stats.childElementCount;
+
+  const faces = Array.from({ length: topicCount(state.index) }, (_, index) => ({ index, ...faceFor(state.index, index) }));
+  const prioritized = state.index === 2
+    ? innovationShortcuts.flatMap(target => faces.filter(face => face.target.split('/')[0] === target).slice(0, 1))
+    : [];
+  const shortcuts = [...prioritized, ...faces.filter(face => !prioritized.includes(face))].slice(0, 3);
+  $('#topic-shortcuts').innerHTML = shortcuts.map(({ index, title, icon }) =>
+    `<button type="button" data-face="${index}" aria-label="${esc(title)}" title="${esc(title)}">${iconHTML(icon)}</button>`).join('');
   renderFace();
+}
+
+function updateDetailButton() {
+  detailButton.disabled = stage.dataset.pending === 'true' ||
+    ['drag', 'snap', 'theme'].includes(stage.dataset.phase) || !pagesFor(state.index).length;
 }
 
 function toggleDetailMenu(open, restoreFocus = false) {
   detailMenu.hidden = !open;
   menuToggle.setAttribute('aria-expanded', String(open));
   if (open) {
+    touched();
     detailView.pause();
     $('button[aria-current="true"]', detailMenu)?.focus({ preventScroll: true });
   }
@@ -143,7 +162,6 @@ function showPage(page) {
 }
 
 function enterDetail(theme, target = '') {
-  if (!DETAIL_ENABLED) return;
   touched();
   const [pageId, slideId] = target.split('/');
   const pages = pagesFor(theme);
@@ -153,9 +171,11 @@ function enterDetail(theme, target = '') {
   setMode('detail');
   toggleDetailMenu(false);
   renderDetail(0, slideId);
+  $('.reader-scroll', reader).focus({ preventScroll: true });
 }
 
 function openFaceDetail() {
+  if (detailButton.disabled || state.mode !== 'home') return;
   enterDetail(state.index, faceFor(state.index, state.face).target);
 }
 
@@ -167,30 +187,35 @@ function readDetailRoute() {
 }
 
 let renderedTopic;
+let homeCarousel;
 function renderFace() {
   const topic = `${state.index}/${state.face}`;
   if (topic === renderedTopic) return;
   renderedTopic = topic;
   const face = faceFor(state.index, state.face);
-  const count = topicCount(state.index);
-  $('#home-topic-count').textContent = `${pad2(state.face)} / ${pad2(count - 1)}`;
-  $('#topic-prev').disabled = $('#topic-next').disabled = count === 1;
+  $$('#topic-shortcuts button').forEach(button => {
+    button.setAttribute('aria-pressed', String(Number(button.dataset.face) === state.face));
+  });
+  updateDetailButton();
   const heading = $('#home-topic-title');
   heading.textContent = face.title;
-  renderHomeContent($('#home-topic-body'), face, pagesFor(state.index), homeFor(state.index).story, reportImageError, heading);
+  homeCarousel?.pause();
+  homeCarousel = renderHomeContent($('#home-topic-body'), face, pagesFor(state.index), homeFor(state.index), reportImageError, heading);
+  if (state.mode === 'home') homeCarousel.resume();
 }
 
 // Theme changes are serialized; the latest requested theme wins while animating.
 let cube, lastTouch=0, themeRequest=0, faceRequest=0;
 let pendingFace = null;
 const activePointers=new Set();
-const demo={active:true,turns:0,nextAt:Infinity,working:false,generation:0};
+const demo={active:false,turns:0,nextAt:Infinity,working:false,generation:0};
 async function selectTheme(index,{automatic=false}={}) {
   const request=++themeRequest;
   if(!automatic)touched();
   faceRequest++;
   pendingFace = null;
   stage.dataset.pending='true';
+  updateDetailButton();
   while(cube.busy || stage.dataset.phase === 'drag') {
     await new Promise(resolve => setTimeout(resolve,40));
     if(request!==themeRequest)return;
@@ -204,23 +229,27 @@ async function selectTheme(index,{automatic=false}={}) {
   });
   if (request !== themeRequest) return;
   stage.dataset.pending = 'false';
+  updateDetailButton();
 }
 
-function setMode(mode) {
-  if (!DETAIL_ENABLED || state.mode === mode) return;
+function setMode(mode, restoreFocus = false) {
+  if (state.mode === mode) return;
   const detail = mode === 'detail';
   state.mode = mode;
   stage.dataset.mode = mode;
   reader.inert = !detail;
   $('#detail-controls').hidden = !detail;
   $('#exhibit-console').inert = detail;
-  $('#menu').inert = detail;
+  $('#face-shortcuts').inert = detail;
   cube.setPose(mode);
+  if (detail) homeCarousel?.pause();
   if (!detail) {
+    homeCarousel?.resume();
     detailView.pause();
+    if (photoZoom.open) photoZoom.close();
     toggleDetailMenu(false);
     updateDetailRoute();
-
+    if (restoreFocus) detailButton.focus({ preventScroll: true });
   }
 }
 function touched(){
@@ -254,13 +283,17 @@ function heartbeat(){
   if(demo.active&&now>=demo.nextAt)void advanceDemo();
 }
 
-async function stepFace(step) {
+function stepFace(step) {
+  const count = topicCount(state.index);
+  return selectFace(((pendingFace ?? cube.front) + step + count) % count, step);
+}
+
+async function selectFace(index, direction) {
   touched();
   if (state.mode !== 'home' || stage.dataset.pending === 'true' || stage.dataset.phase === 'drag') return;
   const count = topicCount(state.index);
   if (count < 2) return;
   const request = ++faceRequest;
-  const index = ((pendingFace ?? cube.front) + step + count) % count;
   pendingFace = index;
   try {
     while (cube.busy) {
@@ -268,7 +301,7 @@ async function stepFace(step) {
       if (request !== faceRequest || state.mode !== 'home' || stage.dataset.pending === 'true' ||
           stage.dataset.phase === 'drag') return;
     }
-    await cube.goTo(index, {duration:.7, direction:step});
+    await cube.goTo(index, {duration:.7, direction});
   } finally {
     if (request === faceRequest) pendingFace = null;
   }
@@ -294,23 +327,28 @@ function bind() {
   };
   stage.addEventListener('pointerup',release);stage.addEventListener('pointercancel',release);
   stage.addEventListener('lostpointercapture',release);
-  $('#menu').addEventListener('click', e => {
+  const onThemeClick = e => {
     const button = e.target.closest('button[data-i]');
     if (button && Number(button.dataset.i) !== state.index) void selectTheme(Number(button.dataset.i));
+  };
+  $('#menu').addEventListener('click', onThemeClick);
+  $('#theme-shortcuts').addEventListener('click', onThemeClick);
+  $('#topic-shortcuts').addEventListener('click', event => {
+    const button = event.target.closest('button[data-face]');
+    if (button) void selectFace(Number(button.dataset.face));
   });
-  $('#topic-prev').addEventListener('click', () => void stepFace(-1));
-  $('#topic-next').addEventListener('click', () => void stepFace(1));
-  if (DETAIL_ENABLED) bindDetail();
+  bindDetail();
   window.addEventListener('keydown', e => {
     touched();
+    if (photoZoom.open) return;
     if (e.target.closest('button') && (e.key === 'Enter' || e.key === ' ')) return;
     if (e.key === 'Escape') {
-      if (DETAIL_ENABLED && !detailMenu.hidden) toggleDetailMenu(false, true);
-      else if (DETAIL_ENABLED) setMode('home');
+      if (!detailMenu.hidden) toggleDetailMenu(false, true);
+      else setMode('home', true);
       return;
     }
     if (!detailMenu.hidden) return;
-    if (DETAIL_ENABLED && e.key === 'Enter' && state.mode === 'home') openFaceDetail();
+    if (e.key === 'Enter' && state.mode === 'home' && !e.target.closest('#exhibit-console')) openFaceDetail();
     if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
     e.preventDefault();
     const step = e.key === 'ArrowLeft' ? -1 : 1;
@@ -361,7 +399,23 @@ function bindDetail() {
   $('#detail-prev').addEventListener('click', () => showPage(state.page - 1));
   $('#detail-next').addEventListener('click', () => showPage(state.page + 1));
   $('#btn-detail').addEventListener('click',openFaceDetail);
-  $('#detail-home').addEventListener('click', () => setMode('home'));
+  $('#detail-home').addEventListener('click', () => setMode('home', true));
+  reader.addEventListener('click', event => {
+    const image = event.target.closest('.reader-photo-frame')?.querySelector('img');
+    if (!image?.naturalWidth) return;
+    const expandedImage = $('img', photoZoom);
+    expandedImage.src = image.currentSrc;
+    expandedImage.alt = image.alt;
+    const rotation = image.style.getPropertyValue('--photo-turn');
+    photoZoom.classList.toggle('is-rotated', Boolean(rotation));
+    expandedImage.style.setProperty('--photo-turn', rotation);
+    touched();
+    photoZoom.showModal();
+  });
+  $('button', photoZoom).addEventListener('click', () => photoZoom.close());
+  photoZoom.addEventListener('click', event => {
+    if (event.target === photoZoom) photoZoom.close();
+  });
   window.addEventListener('hashchange', readDetailRoute);
 }
 
@@ -379,7 +433,7 @@ function updateFolderNotice() {
 }
 
 function reportImageError(src) {
-  const file = decodeURIComponent(new URL(src, location.href).pathname.slice('/media/'.length));
+  const file = decodeURIComponent(src.replace(/^\/media\/|^\.\/展项资料\//, ''));
   if (detailContent.issues.some(issue => issue.file === file)) return;
   detailContent.issues.push({ file, message: '浏览器无法解码图片。请用正常的原图替换，然后刷新。' });
   updateFolderNotice();
@@ -387,10 +441,22 @@ function reportImageError(src) {
 
 async function readFolder() {
   try {
-    const response = await fetch('/api/exhibit-content', { cache: 'no-store' });
-    if (!response.ok) throw new Error('Local folder request failed');
-    const data = await response.json();
-    if (!data.themes || !data.home || !Array.isArray(data.issues)) throw new Error('Invalid folder response');
+    let data;
+    if (location.protocol === 'file:') {
+      await new Promise((resolve, reject) => {
+        const script = document.createElement('script');
+        script.src = './dist/preview-data.js';
+        script.onload = resolve;
+        script.onerror = reject;
+        document.head.append(script);
+      });
+      data = window.exhibitPreviewData;
+    } else {
+      const response = await fetch('/api/exhibit-content', { cache: 'no-store' });
+      if (!response.ok) throw new Error('Local folder request failed');
+      data = await response.json();
+    }
+    if (!data?.themes || !data.home || !Array.isArray(data.issues)) throw new Error('Invalid folder response');
     detailContent = data;
   } catch {
     detailContent.issues.push({ file: '本地资料服务', message: '当前无法读取。请双击启动展项，打开本地预览地址后刷新。' });
@@ -415,7 +481,7 @@ async function boot() {
   cube.onFace(i=>{state.face=i;renderFace();});
   cube.onPhase(phase => {
     stage.dataset.phase = phase;
-    if (DETAIL_ENABLED) $('#btn-detail').disabled = phase !== 'idle';
+    updateDetailButton();
   });
   window.__kiosk = { snapshot:()=>{
     const detail = state.mode === 'detail';
@@ -433,9 +499,9 @@ async function boot() {
   });
   renderTheme();
   stage.classList.add('ready');
-  lastTouch=performance.now();demo.nextAt=lastTouch+DEMO_INTERVAL;stage.dataset.idle='true';
+  lastTouch=performance.now();stage.dataset.idle='false';
 
-  if (DETAIL_ENABLED) readDetailRoute();
+  readDetailRoute();
   setInterval(heartbeat, 100);
 }
 boot();

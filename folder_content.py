@@ -11,7 +11,7 @@ FIELD = re.compile(r'([^:：]+)[:：]\s*(.*)')
 IMAGE_TYPES = {'.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp'}
 
 PAGE_SECTIONS = ('图文轮播', '关键数据与概念', '专题要点')
-HOME_SECTIONS = ('首页数据', '首页摘要', '年份对比', '魔方面')
+HOME_SECTIONS = ('首页数据', '首页摘要', '年份对比', '魔方面', '精选资讯')
 SLIDE_FIELDS = ('标识', '图片', '图注', '旋转', '解说')
 HOME_FIELDS = ('标题', '说明', '图注', '配图', '图片说明', '图像位置', '备注')
 
@@ -232,10 +232,23 @@ class FolderContent:
                 figures.append({'year': int(year), 'total': int(total)})
             else:
                 self.issue(path, '年份对比需填写四位年份和非负整数人数。')
+        headlines = {}
+        face_titles = {face['title'] for face in frames}
+        for face, title, summary, icon, target in self.rows(groups.get('精选资讯', []), 5, path):
+            if face not in face_titles or not title or not summary:
+                self.issue(path, f'精选资讯“{title or face}”须填写有效的魔方专题、标题和简介。')
+                continue
+            if target and (len(target.split('/')) != 2 or not all(SLUG.fullmatch(part) for part in target.split('/'))):
+                self.issue(path, f'精选资讯“{title}”的图文标识须填写“页面标识/轮播标识”。')
+                continue
+            items = headlines.setdefault(face, [])
+            if len(items) < 3:
+                items.append({'title': title, 'summary': summary, 'icon': icon, 'imageTarget': target})
         return {
             'stats': [{'v': value, 'u': unit, 'l': label}
                       for value, unit, label in self.rows(groups.get('首页数据', []), 3, path)],
             'faces': frames,
+            'headlines': headlines,
             'story': {'heading': fields.get('标题', ''), 'summary': fields.get('说明', ''),
                       'caption': fields.get('图注', ''), 'pending': fields.get('备注', ''),
                       'image': self.image(folder, fields.get('配图', ''), path),

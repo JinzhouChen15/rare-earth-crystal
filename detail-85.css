@@ -3,9 +3,9 @@
 [data-mode=detail] #exhibit-console { visibility: hidden; }
 
 #reader {
-  --detail-edge: 234px;
+  --detail-edge: 209px;
   position: absolute;
-  inset: 750px var(--detail-edge) 495px;
+  inset: 650px var(--detail-edge) 390px;
   height: auto;
   z-index: 3;
   border: 2px solid #5d92b37d;
@@ -45,8 +45,8 @@ body:has(#stage[data-mode=detail]) { touch-action: pan-y; }
   min-height: 100%;
   display: flex;
   flex-direction: column;
-  gap: 57px;
-  padding: 65px 74px 108px;
+  gap: 56px;
+  padding: 66px 74px 100px;
   color: #f0f8ff;
   animation: topic-entry .28s cubic-bezier(.2,.65,.2,1) both;
 }
@@ -87,7 +87,6 @@ body:has(#stage[data-mode=detail]) { touch-action: pan-y; }
   overflow-wrap: anywhere;
 }
 
-.reader-carousel-frame { min-height: calc(var(--photo-height) + 128px); }
 .reader-slide {
   display: grid;
   grid-template-columns: var(--photo-width) minmax(0, 1fr);
@@ -95,8 +94,8 @@ body:has(#stage[data-mode=detail]) { touch-action: pan-y; }
   gap: 50px;
   min-width: 0;
 }
-.reader-slide-copy { padding-top: 17px; }
-.reader-slide-copy { min-width: 0; }
+.reader-slide.is-text-only { grid-template-columns: minmax(0, 1fr); }
+.reader-slide-copy { min-width: 0; padding-top: 14px; }
 .reader-slide-copy h3 {
   color: #e8f6ff;
   font-size: 69px;
@@ -115,6 +114,9 @@ body:has(#stage[data-mode=detail]) { touch-action: pan-y; }
 .reader-photo { min-width: 0; }
 .reader-photo-frame {
   position: relative;
+  display: block;
+  width: 100%;
+  touch-action: manipulation;
   height: var(--photo-height);
   overflow: hidden;
   border: 2px solid #81b5d870;
@@ -122,24 +124,17 @@ body:has(#stage[data-mode=detail]) { touch-action: pan-y; }
   background: #071b31;
 }
 .reader-photo-frame img { display: block; width: 100%; height: 100%; object-fit: contain; }
-.reader-photo-frame.is-placeholder {
-  background:
-    radial-gradient(ellipse at 51% 45%, #3c739d40, transparent 65%),
-    linear-gradient(149deg, #112c48, #06172a 83%);
-}
-.reader-photo-frame.is-placeholder::before,
-.reader-photo-frame.is-placeholder::after {
-  content: "";
+.reader-photo-frame:is(:hover, :focus-visible) { border-color: #a2e5ff; }
+.reader-photo-enlarge {
   position: absolute;
-  inset: 22% 24%;
-  border: 2px solid #94d1ff47;
-  border-radius: 6px;
-  background: linear-gradient(147deg, #8cc6eb24, #346c9c04 68%);
-  transform: skewY(-15deg);
-}
-.reader-photo-frame.is-placeholder::after {
-  transform: translate(15%, 10%) skewY(-15deg);
-  opacity: .54;
+  right: 19px;
+  bottom: 19px;
+  padding: 12px 19px;
+  border: 1px solid #a7d5ee80;
+  border-radius: 8px;
+  background: #081c34eb;
+  color: #e2f5ff;
+  font-size: 35px;
 }
 .reader-photo-frame img[style] {
   position: absolute;
@@ -201,11 +196,6 @@ body:has(#stage[data-mode=detail]) { touch-action: pan-y; }
   border-block: 2px solid #77aed07d;
   background: linear-gradient(98deg,#235d8038,#0b243a00);
 }
-.topic-page:has(> .reader-carousel):has(> .reader-news) > .reader-metrics {
-  flex-grow: .45;
-  align-content: center;
-}
-.topic-page:has(> .reader-carousel) > .reader-news { margin-top: auto; }
 .reader-metrics > div { min-width: 0; padding: 0 29px; border-left: 2px solid #76acd34f; }
 .reader-metrics > div:first-child { border-left-color: #84deff; padding-left: 27px; }
 .reader-metrics strong {
@@ -220,54 +210,75 @@ body:has(#stage[data-mode=detail]) { touch-action: pan-y; }
 .reader-metrics p { margin-top: 13px; color: #cce3f4; font-size: 43px; line-height: 1.36; overflow-wrap: anywhere; }
 
 .reader-news > h3 { margin-bottom: 24px; font-size: 58px; font-weight: 650; color: #edf8ff; }
-.reader-news-item { border-top: 2px solid #6da1c166; }
-.reader-news-item:last-child { border-bottom: 2px solid #6da1c166; }
-.reader-news-item summary, .reader-news-item.is-static {
-  position: relative;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 26px;
-  min-height: 140px;
-  padding: 26px 30px 26px 43px;
-  font-size: 49px;
-  line-height: 1.36;
-  color: #e2effb;
+.reader-news-item {
+  padding: 29px 10px 35px 34px;
+  border-top: 1px solid #6da1c166;
+}
+.reader-news-item h4 {
+  color: #e9f7ff;
+  font-size: 53px;
+  line-height: 1.35;
+  font-weight: 630;
   overflow-wrap: anywhere;
 }
-.reader-news-item summary::before, .reader-news-item.is-static::before {
-  content: "";
-  position: absolute;
-  left: 12px;
-  top: 65px;
-  width: 9px;
-  height: 9px;
-  border-radius: 50%;
-  background: #7bbddd;
-}
-.reader-news-item summary { list-style: none; cursor: pointer; }
-.reader-news-item summary::-webkit-details-marker { display: none; }
-.reader-news-item summary:hover, .reader-news-item[open] summary {
-  background: linear-gradient(90deg,#24547a44,transparent 91%);
-  color: #f4fbff;
-}
-.reader-news-item summary i {
-  flex: none;
-  width: 19px;
-  height: 19px;
-  margin: -9px 9px 0 0;
-  border-right: 3px solid #9de1fa;
-  border-bottom: 3px solid #9de1fa;
-  transform: rotate(45deg);
-}
-.reader-news-item[open] summary i { transform: rotate(225deg); margin-top: 9px; }
 .reader-news-item p {
-  padding: 4px 67px 38px 43px;
-  font-size: 48px;
-  line-height: 1.64;
+  margin-top: 14px;
+  font-size: 46px;
+  line-height: 1.65;
   color: #cce4f6;
   white-space: pre-line;
   overflow-wrap: anywhere;
+}
+.reader-reference {
+  padding-top: 23px;
+  border-top: 1px solid #6da1c166;
+  color: #9fbcd4;
+  font-size: 34px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+#photo-zoom {
+  position: fixed;
+  inset: 0;
+  width: 91vw;
+  height: 88vh;
+  max-width: none;
+  max-height: none;
+  margin: auto;
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid #6eabd5a0;
+  border-radius: 14px;
+  background: #081a2c;
+  color: #e5f7ff;
+}
+#photo-zoom::backdrop { background: #010a16da; }
+#photo-zoom img {
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  max-width: 88vw;
+  max-height: 82vh;
+  object-fit: contain;
+}
+#photo-zoom.is-rotated img {
+  max-width: 82vh;
+  max-height: 88vw;
+  inset: 50% auto auto 50%;
+  margin: 0;
+  transform: translate(-50%, -50%) rotate(var(--photo-turn));
+}
+#photo-zoom button {
+  position: absolute;
+  z-index: 1;
+  top: 2%;
+  right: 2%;
+  min-height: 44px;
+  padding: .35em .7em;
+  border: 1px solid #91ccee86;
+  border-radius: 8px;
+  background: #102e4bf5;
+  font-size: clamp(14px, 2.5vh, 48px);
 }
 
 #detail-controls { position: absolute; inset: 0; z-index: 6; pointer-events: none; }

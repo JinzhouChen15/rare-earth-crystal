@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
-<title>智汇沃土 · 创新驱动 · 文件夹资料版</title>
+<title>智汇沃土 · 创新驱动 · B 版</title>
 <link rel="stylesheet" href="styles.css">
 <link rel="stylesheet" href="crystal.css">
 <link rel="stylesheet" href="exhibit-blue.css">
@@ -22,7 +22,10 @@
   <div id="bg"></div>
   <div id="glow"></div>
   <canvas id="gl"></canvas>
-  <nav id="menu" aria-label="一级主题"></nav>
+  <div id="face-shortcuts">
+    <nav id="theme-shortcuts" class="face-rail" aria-label="一级主题快捷菜单"></nav>
+    <nav id="topic-shortcuts" class="face-rail" aria-label="重点专题快捷菜单"></nav>
+  </div>
 
   <!-- TOP · seen from across the hall, never touched -->
   <header id="mast">
@@ -62,20 +65,13 @@
 
   <!-- HAND HEIGHT · every control lives in this band, in the same place on both screens -->
   <section id="exhibit-console" aria-labelledby="home-topic-title">
+    <nav id="menu" aria-label="一级主题"></nav>
+    <dl id="home-stats" aria-label="主题关键数据" hidden></dl>
     <header class="home-topic-header">
-      <h2 id="home-topic-title" aria-live="polite"></h2>
-      <nav class="home-face-nav" aria-label="切换二级内容">
-        <button id="topic-prev" type="button" aria-label="上一项">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5-7 7 7 7"/></svg>
-        </button>
-        <span id="home-topic-count"></span>
-        <button id="topic-next" type="button" aria-label="下一项">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg>
-        </button>
-      </nav>
+      <h2 id="home-topic-title" aria-live="polite" tabindex="-1"></h2>
+      <div id="face-tools"><button id="btn-detail" type="button">查看详情 <span aria-hidden="true">↗</span></button></div>
     </header>
     <div id="home-topic-body"></div>
-    <div id="face-tools" hidden><button id="btn-detail" type="button">查看详情 <span aria-hidden="true">↗</span></button></div>
   </section>
 
   <aside id="folder-notice" aria-label="资料读取提示" hidden>
@@ -83,6 +79,10 @@
     <div id="folder-issues" hidden><ul id="folder-issue-list"></ul></div>
   </aside>
 </div>
+<dialog id="photo-zoom" aria-label="查看大图">
+  <button type="button" autofocus>关闭大图</button>
+  <img alt="">
+</dialog>
 <script src="dist/app.js"></script>
 </body>
 </html>

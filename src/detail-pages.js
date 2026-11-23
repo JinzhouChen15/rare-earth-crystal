@@ -10,15 +10,14 @@ const number = n => String(n).padStart(2, '0');
 
 function slideHTML(slide) {
   const photo = slide.image ? `<figure class="reader-photo">
-    <div class="reader-photo-frame">
+    <button class="reader-photo-frame" type="button" aria-label="放大图片">
       <img src="${safe(slide.image)}" alt="${safe(slide.caption || slide.title)}"
         draggable="false"${slide.rotation ? ` style="--photo-turn:${slide.rotation}deg"` : ''}>
-    </div>
+      <span class="reader-photo-enlarge" aria-hidden="true">放大 ↗</span>
+    </button>
     ${slide.caption ? `<figcaption>${safe(slide.caption)}</figcaption>` : ''}
-  </figure>` : `<figure class="reader-photo" aria-hidden="true">
-    <div class="reader-photo-frame is-placeholder"></div>
-  </figure>`;
-  return `<div class="reader-slide">
+  </figure>` : '';
+  return `<div class="reader-slide${photo ? '' : ' is-text-only'}">
     ${photo}<div class="reader-slide-copy">
       ${slide.title ? `<h3>${safe(slide.title)}</h3>` : ''}
       ${slide.text ? `<p>${safe(slide.text)}</p>` : ''}
@@ -38,9 +37,9 @@ function newsHTML(items) {
   if (!items.length) return '';
   return `<section class="reader-news" aria-labelledby="reader-news-title">
     <h3 id="reader-news-title">专题要点</h3>
-    ${items.map(item => item.body
-      ? `<details class="reader-news-item"><summary>${safe(item.title)}<i aria-hidden="true"></i></summary><p>${safe(item.body)}</p></details>`
-      : `<div class="reader-news-item is-static">${safe(item.title)}</div>`).join('')}
+    ${items.map(item => `<section class="reader-news-item">
+      <h4>${safe(item.title)}</h4>${item.body ? `<p>${safe(item.body)}</p>` : ''}
+    </section>`).join('')}
   </section>`;
 }
 
@@ -84,11 +83,8 @@ export function createDetailReader(host, { onActivity, onSlide, onImageError }) 
     image?.addEventListener('error', () => {
       onImageError(slide.image);
       if (!image.isConnected) return;
-      const figure = image.closest('figure');
-      figure.setAttribute('aria-hidden', 'true');
-      image.parentElement.classList.add('is-placeholder');
-      figure.querySelector('figcaption')?.remove();
-      image.remove();
+      image.closest('.reader-slide').classList.add('is-text-only');
+      image.closest('figure').remove();
     });
     const count = find('[data-slide-count]');
     if (count) count.textContent = `图文 ${number(index + 1)} / ${number(page.slides.length)}`;
@@ -113,20 +109,7 @@ export function createDetailReader(host, { onActivity, onSlide, onImageError }) 
     }, interval);
   }
 
-  function pinNewsLayout() {
-    const news = find('.reader-news');
-    if (!find('.reader-carousel') || news.style.marginTop) return;
-    const metrics = find('.reader-metrics');
-    const margin = getComputedStyle(news).marginTop;
-    if (metrics) {
-      metrics.style.minHeight = getComputedStyle(metrics).height;
-      metrics.style.flexGrow = '0';
-    }
-    news.style.marginTop = margin;
-  }
-
   host.addEventListener('click', event => {
-    if (event.target.closest('.reader-news-item summary')) pinNewsLayout();
     const direction = event.target.closest('[data-slide-step]');
     if (direction) return step(Number(direction.dataset.slideStep));
     if (event.target.closest('[data-slide-play]')) {
@@ -139,13 +122,6 @@ export function createDetailReader(host, { onActivity, onSlide, onImageError }) 
       }
     }
   });
-  host.addEventListener('toggle', event => {
-    if (!event.target.matches('.reader-news-item') || find('.reader-news-item[open]')) return;
-    find('.reader-news').style.removeProperty('margin-top');
-    const metrics = find('.reader-metrics');
-    metrics?.style.removeProperty('min-height');
-    metrics?.style.removeProperty('flex-grow');
-  }, true);
   host.addEventListener('pointerdown', event => {
     if (!event.target.closest('[data-slide-play]')) pause();
   });
@@ -178,7 +154,7 @@ export function createDetailReader(host, { onActivity, onSlide, onImageError }) 
       <article class="topic-page" aria-labelledby="topic-title">
         <header class="topic-heading">
           <div class="topic-context"><span>${safe(theme)}</span>
-            <span class="topic-count" aria-label="主题第 ${pageIndex + 1} 页，共 ${count} 页">${number(pageIndex + 1)} <i>/</i> ${number(count)}</span></div>
+            ${count ? `<span class="topic-count" aria-label="主题第 ${pageIndex + 1} 页，共 ${count} 页">${number(pageIndex + 1)} <i>/</i> ${number(count)}</span>` : ''}</div>
           <h2 id="topic-title">${safe(page.title)}</h2>
         </header>
         ${page.slides.length ? `<section class="reader-carousel" aria-label="专题图文">
@@ -187,6 +163,7 @@ export function createDetailReader(host, { onActivity, onSlide, onImageError }) 
         </section>` : ''}
         ${metricsHTML(page.highlights)}
         ${newsHTML(page.stories)}
+        ${page.reference ? `<footer class="reader-reference">资料来源 · ${safe(page.reference)}</footer>` : ''}
       </article>
     </div>`;
     if (page.slides.length) showSlide();

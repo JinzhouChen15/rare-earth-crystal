@@ -75,7 +75,7 @@ class ExhibitHandler(BaseHTTPRequestHandler):
 
 def main():
     parser = argparse.ArgumentParser(description='启动本地展项')
-    parser.add_argument('--port', type=int, default=4186)
+    parser.add_argument('--port', type=int, default=4187)
     parser.add_argument('--content-root', type=Path, default=APP / '展项资料')
     parser.add_argument('--open', action='store_true', help='启动后打开浏览器')
     args = parser.parse_args()

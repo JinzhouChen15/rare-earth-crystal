@@ -3,7 +3,7 @@
   "version": "2.0.0",
   "description": "",
   "scripts": {
-    "build": "esbuild src/main.js --bundle --minify --format=iife --loader:.jpg=dataurl --outfile=dist/app.js",
+    "build": "esbuild src/main.js --bundle --minify --format=iife --loader:.jpg=dataurl --outfile=dist/app.js && python3 -B scripts/export-preview.py",
     "serve": "python3 -B serve_exhibit.py",
     "test:gesture": "esbuild scripts/check-gesture-plan.mjs --bundle --platform=node --format=cjs --outfile=output/gesture-check.cjs && node output/gesture-check.cjs"
   },
