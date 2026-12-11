@@ -2,11 +2,12 @@
 // and the light that runs through it.
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
-import { U, ADD, tileMaterial, bodyMaterial } from './shaders.js';
+import { U, ADD, tileMaterial, bodyMaterial, floorMaterial } from './shaders.js';
 import { createGlow } from './glow.js';
 import { createReflection } from './reflection.js';
 import { createCameraBloom } from './camera-bloom.js';
 import { createThemeBurstLight, THEME_APEX_SECONDS, THEME_BURST_SECONDS } from './theme-burst-light.js';
+import { createBurstTrails } from './burst-trails.js';
 import { compileMoves, samplePiece, yawAt, planTransfers } from './gesture-plan.js';
 import { GESTURE_RECIPES } from './gesture-recipes.js';
 
@@ -55,6 +56,7 @@ export function createCube(canvas, faces, initialPageCount, backgroundImage = nu
   const glow = createGlow(renderer);
   let cameraBloom = null;
   let cameraBloomEnabled = false;
+  let reflectionEnabled = true;
 
   const scene = new THREE.Scene();
   const FOV = 28;
@@ -178,7 +180,20 @@ export function createCube(canvas, faces, initialPageCount, backgroundImage = nu
   pivot.add(halo, nucleus);
 
   const reflection = createReflection(renderer, scene, camera, root, STAGE_W, STAGE_H);
+
+  // The disc of light under the cube, with rings rippling outward. It faces the viewer and
+  // follows the cube's height and size without turning with it.
+  const floor = new THREE.Group();
+  const floorDisc = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), floorMaterial());
+  floorDisc.position.set(0, -1.90, -.35);
+  floorDisc.scale.set(5.9, .64, 1);
+  floor.add(floorDisc);
+  scene.add(floor);
+  const shock = { start: -9, power: 0 };
+  const fireShock = power => { shock.start = now; shock.power = power; };
+  const SHOCK_SECONDS = 1.6;
   const themeBurstLight = createThemeBurstLight(scene, cubies.map(piece => piece.userData.vis));
+  const trails = createBurstTrails(scene, cubies.map(piece => piece.userData.vis));
 
   const fx = { activity: 0, apart: 0, rate: .22, both: false };
   const pulse = { start: -9, strength: 0 };
@@ -186,7 +201,7 @@ export function createCube(canvas, faces, initialPageCount, backgroundImage = nu
   const firePulse = (strength) => { pulse.start = now; pulse.strength = strength; sweep.start = now + .05; };
 
   function stepLight(t, dt) {
-    const working = (activePlan && progress>0 && progress<1) ? 1 : 0;
+    const working = (activePlan && progress>0 && progress<1) || burst.turning ? 1 : 0;
     fx.activity += (working - fx.activity) * (1 - Math.exp(-dt * 7));
     const rate = .22 + .7 * fx.activity + .9 * fx.apart;
     fx.rate += (rate - fx.rate) * (1 - Math.exp(-dt * 6));
@@ -207,7 +222,7 @@ export function createCube(canvas, faces, initialPageCount, backgroundImage = nu
     U.uCenter.value.set(0, pivot.position.y, -DIST);
     pivot.updateMatrixWorld(true);
     U.uInvPivot.value.copy(pivot.matrixWorld).invert();
-    themeBurstLight.update(pivot.position, burst.active, t - burst.start, fx.apart, burst.start);
+    themeBurstLight.update(pivot.position, burst.active, burst.active ? burst.flightTime : t - burst.start, fx.apart, burst.start);
     glow.strength.value = 1.01 + .04 * Math.sin(t * .85) + .21 * flash;
 
     const both = fx.apart > 0.05;
@@ -393,19 +408,26 @@ export function createCube(canvas, faces, initialPageCount, backgroundImage = nu
   const localBank = new THREE.Vector3();
   const target = new THREE.Vector3();
   let oldTextures=[],themeMaterials=[];
-  function switchTheme(nextPageCount, change){
+  // changedFaces: the faces whose artwork change() redraws (all by default). Only those are
+  // snapshotted and re-uploaded, which keeps the first frame of the transition light.
+  let oldCopies=[];
+  function switchTheme(nextPageCount, change, changedFaces=null){
     if(busy||dragging)return Promise.resolve(false);
     busy=true;onPhase('theme');
-    oldTextures=faces.slice(0,pageCount).map(({canvas})=>{
+    const changed=index=>!changedFaces||changedFaces.includes(index);
+    oldCopies=[];
+    oldTextures=faces.slice(0,pageCount).map(({canvas},index)=>{
+      if(!changed(index))return textures[index];
       const copy=document.createElement('canvas');copy.width=canvas.width;copy.height=canvas.height;copy.getContext('2d').drawImage(canvas,0,0);
-      const tx=new THREE.CanvasTexture(copy);tx.colorSpace=THREE.SRGBColorSpace;return tx;
+      const tx=new THREE.CanvasTexture(copy);tx.colorSpace=THREE.SRGBColorSpace;oldCopies.push(tx);return tx;
     });
     U.uThemeProgress.value=0;
     const oldAccents = accentMasks.map(mask => ({ value: mask.value }));
     pageCount = nextPageCount;
     burst.from=root.quaternion.clone();burst.poses=cubies.map(c=>({p:c.position.clone(),q:c.quaternion.clone()}));
     burst.flights = createBurstFlights();
-    burst.active=true;burst.start=now;
+    burst.active=true;burst.start=now;burst.launched=false;burst.landed=false;burst.locked=false;burst.flightTime=-LEAD;
+    burst.turns=pickTurns();
     tiles.forEach(tile=>{
       const geo=tile.mesh.geometry;
       geo.attributes.aOldUv.copy(geo.attributes.uv);geo.attributes.aOldUv.needsUpdate=true;
@@ -415,30 +437,99 @@ export function createCube(canvas, faces, initialPageCount, backgroundImage = nu
       const mat=tileMaterial(textures[nextPage],TILE/2,TILE_R,accentMasks[nextPage],oldAccents[previousPage]);
       mat.uniforms.oldMap.value=oldTextures[previousPage];tile.mesh.material=mat;themeMaterials.push(mat);
     });
-    change();refreshTextures();
+    change();
+    faces.slice(0,pageCount).forEach((face,index)=>{
+      accentMasks[index].value=face.accents;
+      if(changed(index))textures[index].needsUpdate=true;
+    });
     return new Promise(resolve=>{burst.done=resolve;});
+  }
+  // ---- theme change timeline (seconds) -----------------------------------------------------------
+  // 1. A layer of the cube is turned, like a hand twisting it.
+  // 2. As that turn finishes, the pieces burst apart (the flight is the scatter/regroup timeline of
+  //    theme-burst-light.js, played a little faster), then come back together …
+  // 3. … landing two turns away from solved: one layer turns home, then a second layer on another
+  //    axis turns home with a slight overshoot, and the cube locks with a flash.
+  // The stages overlap so the motion never stops between them.
+  const TURN_IN = .44;               // opening turn
+  const LEAD = .24;                  // pieces start to leave while the opening turn is finishing
+  const FLIGHT = 1.62;               // the scatter and regroup (THEME_BURST_SECONDS of the light timeline)
+  const CLOSE_AT = LEAD + FLIGHT - .22; // first closing turn starts as the pieces are seating
+  const TURN_C1 = .36;               // first closing turn
+  const CLOSE2_AT = CLOSE_AT + TURN_C1;
+  const TURN_C2 = .44;               // second (last) closing turn, with overshoot
+  const TOTAL = CLOSE2_AT + TURN_C2;
+  const FLIGHT_RATE = THEME_BURST_SECONDS / FLIGHT;
+  const easeInOut = x => (x < .5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2);
+  const easeOutBack = x => { const s = 1.5; return 1 + (s + 1) * Math.pow(x - 1, 3) + s * Math.pow(x - 1, 2); };
+  // Turns use layers in view: the top, the right column and the front face. Consecutive turns are
+  // on different axes.
+  function pickTurns() {
+    const open = pick([['y', 1], ['x', 1], ['y', 1], ['x', -1]]);
+    const close = pick([['z', 1], ['z', 1], ['y', 1], ['x', 1]].filter(([axis]) => axis !== open[0]));
+    const last = pick([['y', 1], ['x', 1], ['z', 1]].filter(([axis]) => axis !== close[0]));
+    const turn = ([axis, layer]) => ({ axis, layer, dir: Math.random() < .5 ? -1 : 1 });
+    return { open: turn(open), close: turn(close), last: turn(last) };
+  }
+  const turnA = new THREE.Quaternion(), turnB = new THREE.Quaternion(), turnC = new THREE.Quaternion();
+  const where = new THREE.Vector3();
+  // rotation of piece i (around the cube centre) for a turn of `quarters` quarter turns of a layer,
+  // if the piece is in that layer at `position` (its solved position by default)
+  function layerTurn(out, turn, i, quarters, position = cubies[i].userData.home) {
+    if (Math.round(position[turn.axis]) !== turn.layer) return out.identity();
+    return out.setFromAxisAngle(AXES[turn.axis], turn.dir * H * quarters);
+  }
+  // Rotation of piece i during the two closing turns; e1/e2 = progress of the first/second turn.
+  // Worked backwards from solved: before the last turn the piece sat where `last` had moved it from,
+  // and before the first turn, where `close` had moved it from there.
+  function closingTurns(out, i, e1, e2) {
+    const { close, last } = burst.turns;
+    if (e1 >= 1) return layerTurn(out, last, i, -(1 - e2));
+    layerTurn(turnC, last, i, -1);
+    where.copy(cubies[i].userData.home).applyQuaternion(turnC);
+    return layerTurn(out, close, i, -(1 - e1), where).multiply(turnC);
   }
   function stepBurst(){
     if(!burst.active)return;
     const elapsed = now - burst.start;
-    const complete = elapsed >= THEME_BURST_SECONDS;
-    const t = Math.min(1, elapsed / THEME_BURST_SECONDS);
+    const complete = elapsed >= TOTAL;
+    // the scatter/regroup runs on the light timeline's clock
+    const fe = Math.min(THEME_BURST_SECONDS, (elapsed - LEAD) * FLIGHT_RATE);
+    burst.flightTime = fe;
+    const t = clamp(fe / THEME_BURST_SECONDS, 0, 1);
     const orientation = ease(t);
     U.uThemeProgress.value = t;
     root.quaternion.copy(burst.from).slerp(IDENT,orientation);
     inversePivot.copy(pivot.quaternion).invert();
     inverseRoot.copy(root.quaternion).invert();
+
+    const { open } = burst.turns;
+    const opening = easeInOut(clamp(elapsed / TURN_IN, 0, 1));
+    const closing1 = easeInOut(clamp((elapsed - CLOSE_AT) / TURN_C1, 0, 1));
+    const closing2 = elapsed >= CLOSE2_AT ? easeOutBack(clamp((elapsed - CLOSE2_AT) / TURN_C2, 0, 1)) : 0;
+    // while the pieces are apart, the opening turn's layout changes into the closing turn's start
+    const swap = smoothstep(elapsed, LEAD + .3, CLOSE_AT - .12);
+    burst.turning = elapsed < TURN_IN || (elapsed >= CLOSE_AT && !complete);
+
     let maxApart=0;
     cubies.forEach((c,i)=>{
       c.position.copy(burst.poses[i].p).lerp(c.userData.home,orientation);
       c.quaternion.copy(burst.poses[i].q).slerp(IDENT,orientation);
+      if (elapsed >= CLOSE_AT) closingTurns(turnA, i, elapsed >= CLOSE2_AT ? 1 : closing1, closing2);
+      else {
+        layerTurn(turnA, open, i, opening);
+        if (swap > 0) turnA.slerp(closingTurns(turnB, i, 0, 0), swap);
+      }
+      c.position.applyQuaternion(turnA);
+      c.quaternion.premultiply(turnA);
+
       const flight = burst.flights[i];
       const { launch, apex } = flight;
-      const amount = elapsed < apex
-        ? smoothstep(elapsed, launch, apex)
-        : 1 - smoothstep(elapsed, apex, THEME_BURST_SECONDS);
+      const amount = fe < launch ? 0 : fe < apex
+        ? smoothstep(fe, launch, apex)
+        : 1 - smoothstep(fe, apex, THEME_BURST_SECONDS);
       maxApart=Math.max(maxApart,amount);
-      const k = clamp((elapsed - launch) / (THEME_BURST_SECONDS - launch), 0, 1);
+      const k = clamp((fe - launch) / (THEME_BURST_SECONDS - launch), 0, 1);
       const arc = Math.sin(Math.PI * k);
       inversePiece.copy(c.quaternion).invert();
       target.copy(flight.target).addScaledVector(flight.arc, arc).applyQuaternion(inversePivot).applyQuaternion(inverseRoot);
@@ -455,10 +546,14 @@ export function createCube(canvas, faces, initialPageCount, backgroundImage = nu
       vis.scale.setScalar(1+(flight.scale-1)*amount);
     });
     fx.apart=maxApart;
+    if(!burst.launched&&elapsed>=LEAD){burst.launched=true;fireShock(.55);}
+    if(!burst.landed&&fe>=THEME_BURST_SECONDS-.14){burst.landed=true;firePulse(.45);}
+    if(!burst.locked&&elapsed>=CLOSE2_AT+TURN_C2*.55){burst.locked=true;fireShock(1.25);firePulse(1);}
     if(complete){
-      burst.active=false;fx.apart=0;front=0;busy=false;gesture=null;activePlan=null;progress=0;sequence=0;
+      burst.active=false;burst.turning=false;fx.apart=0;front=0;busy=false;gesture=null;activePlan=null;progress=0;sequence=0;
+      cubies.forEach(c=>{c.position.copy(c.userData.home);c.quaternion.identity();});
       tiles.forEach(tile=>{tile.mesh.material=tileMats[tile.descriptor.page];});
-      themeMaterials.forEach(mat=>mat.dispose());themeMaterials=[];oldTextures.forEach(tx=>tx.dispose());oldTextures=[];
+      themeMaterials.forEach(mat=>mat.dispose());themeMaterials=[];oldCopies.forEach(tx=>tx.dispose());oldCopies=[];oldTextures=[];
       onFace(0);onPhase('idle');burst.done?.(true);
     }
   }
@@ -466,9 +561,11 @@ export function createCube(canvas, faces, initialPageCount, backgroundImage = nu
   // --- pose (home vs detail) -------------------------------------------
   // y = stage pixel of the cube's centre. On the home screen the cube is the hero at eye level;
   // while a page is being read it rests low on the screen, out of the way (see the zones in styles.css).
+  // Tilt of the cube towards the viewer, so the top face shows as in the mockup.
+  const TILT_X = .40;
   const POSES = {
-    home: { y: 1270, scale: 0.668, sway: 0.4 },
-    detail: { y: 1270, scale: 0.668, sway: 0.4 },
+    home: { y: 815, scale: 0.715, sway: 0.4 },
+    detail: { y: 815, scale: 0.715, sway: 0.4 },
   };
   let pose = POSES.home;
   const cur = { y: POSES.home.y, scale: 0.6, sway: 1 };
@@ -565,12 +662,19 @@ export function createCube(canvas, faces, initialPageCount, backgroundImage = nu
     const hover=(Math.sin(t*.92)*.060+Math.sin(t*.47+.8)*.018)*idleAmount;
     pivot.position.y = (STAGE_H / 2 - cur.y - (burst.active ? 120 * fx.apart : 0)) / UNIT_PX + hover;
     pivot.scale.setScalar(cur.scale * (burst.active ? 1 - .28 * fx.apart : 1) * (1 - .16 * swell));
-    pivot.rotation.x = .28 + Math.sin(t*.63)*.009*idleAmount;
+    pivot.rotation.x = TILT_X + Math.sin(t*.63)*.009*idleAmount;
     pivot.rotation.y = -.28 + Math.sin(t*.51)*.012*idleAmount;
     pivot.rotation.z = Math.sin(t*.46)*.005*idleAmount;
 
 
 
+    U.uTime.value = t;
+    const shockAge = (t - shock.start) / SHOCK_SECONDS;
+    floorDisc.material.uniforms.uShock.value = shockAge >= 0 && shockAge < 1 ? shockAge : -1;
+    floorDisc.material.uniforms.uShockPower.value = shock.power;
+    trails.update(burst.active ? Math.min(1, fx.apart * 2.2) : 0, .28);
+    floor.position.set(0, (STAGE_H / 2 - cur.y) / UNIT_PX, 0);
+    floor.scale.setScalar(cur.scale * (1 - .12 * fx.apart));
     stepLight(t, dt);
 
     renderer.setRenderTarget(null);
@@ -578,7 +682,7 @@ export function createCube(canvas, faces, initialPageCount, backgroundImage = nu
     renderer.render(scene, camera);
     // Keep the existing ground light exposure when sampling the brighter blocks.
     U.uAccentFinish.value = 0;
-    reflection.render(cur.y, .90 * (1 - openAmount) * (1 - .72 * fx.apart));
+    if (reflectionEnabled) reflection.render(cur.y, .90 * (1 - openAmount) * (1 - .72 * fx.apart));
     U.uAccentFinish.value = 1;
     glow.render(scene, camera, beforeGlow, afterGlow);
     if (cameraBloomEnabled) cameraBloom.render(canvas.width, canvas.height);
@@ -618,12 +722,14 @@ export function createCube(canvas, faces, initialPageCount, backgroundImage = nu
     resize,
     hit,
     refreshTextures,
+    refreshFace(index) { accentMasks[index].value = faces[index].accents; textures[index].needsUpdate = true; },
     firePulse,
     set cameraBloomEnabled(enabled) {
       if (enabled) cameraBloom ??= createCameraBloom(renderer);
       cameraBloomEnabled = enabled;
     },
     get cameraBloomEnabled() { return cameraBloomEnabled; },
+    set reflectionEnabled(enabled) { reflectionEnabled = enabled; },
     set timeScale(v) { timeScale = v; },
     get front() { return front; },
     get busy() { return busy || dragging; },

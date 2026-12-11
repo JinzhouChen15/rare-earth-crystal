@@ -5,6 +5,7 @@ import * as THREE from 'three';
 const CUBIE_COUNT = 27;
 
 export const U = {
+  uTime: { value: 0 }, // seconds; drives the floor ripples
   uBackdrop: { value: null },
   uHasBackdrop: { value: 0 },
   uFullProjection: { value: new THREE.Matrix4() },
@@ -34,7 +35,7 @@ export const ADD = {
 };
 
 const HEAD = /* glsl */`
-uniform float uThemeProgress, uFlow, uEnergy, uApart, uFlash, uBurstLight, uSweep, uGlow, uScale;
+uniform float uTime, uThemeProgress, uFlow, uEnergy, uApart, uFlash, uBurstLight, uSweep, uGlow, uScale;
 uniform vec3 uCenter;
 uniform mat4 uInvPivot;
 const vec3 ICE = vec3(0.40, 0.72, 1.0);
@@ -163,7 +164,9 @@ void main() {
   float accent = mix(vAccents.x, vAccents.y, reveal);
   vec3 tint = mix(texture2D(oldMap, vOldUv).rgb, texture2D(map, vUv).rgb, reveal);
   float inlay = smoothstep(.13, .72, dot(tint, vec3(.21, .72, .07)));
-  vec3 engraving = vec3(.39, .62, .77) * inlay * (.65 + .35 * facing);
+  // The face art is engraved in its own hue (the module icons are a cyan gradient), at a fixed brightness.
+  vec3 inlayHue = tint / max(max(tint.r, tint.g), max(tint.b, .001)) * .82;
+  vec3 engraving = mix(vec3(.39, .62, .77), inlayHue, .8) * inlay * (.65 + .35 * facing);
   vec2 stageUV = vScreen.xy / vScreen.w * .5 + .5;
   vec2 refracted = stageUV + bevelNormal.xy * (.016 + .027 * fresnel) - vTile * .023;
   vec2 innerRay = refracted - slopes * vec2(.029, .022) + N.xy * vec2(.024, .016);
@@ -297,3 +300,46 @@ void main() {
   });
 }
 
+// ---- floor: a pool of light under the cube with hairline rings that ripple outward
+// (restored from the earlier exhibit version), plus a shockwave fired when the cube changes module
+export function floorMaterial() {
+  return new THREE.ShaderMaterial({
+    uniforms: { ...U, uShock: { value: -1 }, uShockPower: { value: 0 } },
+    ...ADD,
+    side: THREE.DoubleSide,
+    vertexShader: /* glsl */`
+varying vec2 vUv;
+void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
+    fragmentShader: /* glsl */`
+${HEAD}
+varying vec2 vUv;
+uniform float uShock, uShockPower;
+float ln(float r, float R, float w) { float aa = fwidth(r) * 1.2; return 1.0 - smoothstep(w, w + aa, abs(r - R)); }
+void main() {
+  vec2 p = (vUv - 0.5) * 2.0;
+  float r = length(p);
+  float fade = 1.0 - smoothstep(.94, 1.0, r);
+  float pool = exp(-r * r * 4.8);
+  float breathe = .93 + .07 * sin(uTime * .85);
+  float rings = ln(r, .90, .0026) * .92 + ln(r, .72, .0015) * .12;
+  float p1 = fract(uTime * .135), p2 = fract(uTime * .135 + .5);
+  float ripple = ln(r, .44 + .50 * p1, .0022) * sin(p1 * 3.1415926)
+               + ln(r, .44 + .50 * p2, .0022) * sin(p2 * 3.1415926);
+  float power = .72 + .24 * uEnergy + .28 * uApart + .4 * uFlash;
+  float light = (rings * power * breathe + ripple * .16) * .65 * mix(1.0, .5, uGlow);
+  if (uGlow < .5) light += pool * (.10 + .07 * uEnergy + .1 * uApart);
+  // shockwave: a bright front with a soft wake, and a fainter echo just behind it
+  if (uShock >= 0.0) {
+    float e = 1.0 - pow(1.0 - uShock, 3.0);
+    float front = .10 + .92 * e;
+    float d = r - front;
+    float wave = exp(-d * d / .0009) + .45 * exp(-d * d / .012) * step(d, 0.0);
+    float echo = ln(r, front * .80, .003) * .55;
+    float flash = exp(-r * r * 6.0) * (1.0 - smoothstep(0.0, .35, uShock));
+    light += uShockPower * pow(1.0 - uShock, 1.2) * (wave * 1.25 + echo) + uShockPower * flash * .55;
+  }
+  gl_FragColor = vec4(mix(ICE, vec3(.85, .97, 1.0), clamp(light - .6, 0.0, .6)), light * fade);
+  #include <colorspace_fragment>
+}`,
+  });
+}

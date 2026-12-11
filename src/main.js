@@ -1,55 +1,42 @@
-import { SITE, THEMES } from './content.js';
-import { createDetailReader, FACE_DETAIL_TARGETS } from './detail-pages.js';
+import { loadConfig, saveConfig, resetConfig } from './config-store.js';
+import { openConfigPanel, isConfigOpen } from './config-panel.js';
 import { createCube, STAGE_W, STAGE_H } from './cube.js';
-import { THEME_ICONS, faceIcon, iconHTML } from './exhibit-guide.js';
+import { iconHTML } from './icons.js';
 import { drawFaceArt, FACE_TEXTURE_SIZE } from './face-art.js';
-import { faceMarks } from './face-marks.js';
-import { renderHomeContent } from './home-content.js';
 
-const BACKGROUND = 'assets/exhibit-85-background.png';
+// Embedded so the glass can refract it even when index.html is opened straight from disk.
+import BACKGROUND from '../assets/background.png';
+// Cube face icons from 展项资料/图标 (cropped copies). Embedded for the same reason as the background:
+// the GPU refuses images read from disk when index.html is opened directly.
+import TALENT_ICON from '../assets/icons/talent.png';
+import PLATFORM_ICON from '../assets/icons/platform.png';
+import SYSTEM_ICON from '../assets/icons/system.png';
+const FACE_ICON_SOURCES = [TALENT_ICON, PLATFORM_ICON, SYSTEM_ICON]; // same order as THEMES
+let faceIcons = [];
+// Every cube face gets its own texture: the front carries the module icon, the rest are plain glass.
+const FACE_COUNT = 6;
 
-// ---- timing (seconds) ----
-const IDLE_AFTER = 30000;
-const DEMO_INTERVAL = 3000;
-const READER_IDLE_AFTER = 120000;
+// The content shown: content.js unless changed on site (Ctrl+Alt+D, see config-store.js). Set in boot().
+let siteConfig = null, configSource = 'default';
+let THEMES = [];
+
+// ---- timing (ms), from the configuration ----
+let IDLE_AFTER = 30000;
+let DEMO_INTERVAL = 6000;
+
+// Stage layout, in stage pixels (the 1125 × 2000 mockup scaled by 1.92).
+const CUBE_CENTER_Y = 735; // centre of the cube on the stage (was 815 in the first layout)
 
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+// **text** → cyan emphasis
+const rich = s => esc(s).replace(/\*\*(.+?)\*\*/g, '<em>$1</em>');
 
-const state = { lang: 'zh', mode: 'home', index: 0, face: 0, detailTheme: 0, page: 0 };
-const L = (o) => (o == null ? '' : typeof o === 'string' ? o : o[state.lang] ?? o.zh);
-
-// ------------------------------------------------------------------ stage
+const state = { index: 0 };
 const stage = $('#stage');
-const reader = $('#reader');
-const detailMenu = $('#detail-menu');
-const menuToggle = $('#detail-menu-toggle');
-let detailContent = { themes: {}, home: {}, issues: [] };
-const pagesFor = theme => detailContent.themes[THEMES[theme].id] ?? [];
-const homeFor = theme => detailContent.home[THEMES[theme].id] ?? {};
-const topicCount = theme => homeFor(theme).faces?.length || pagesFor(theme).length || 1;
-function faceFor(theme, face) {
-  const topics = homeFor(theme).faces;
-  const page = topics?.length ? null : pagesFor(theme)[face];
-  const data = topics?.[face] ?? page;
-  return {
-    title: data?.title || THEMES[theme].title,
-    summary: data?.summary || '',
-    value: data?.value || '',
-    icon: faceIcon(data?.icon, theme, face),
-    target: data?.target || page?.id || FACE_DETAIL_TARGETS[theme][face] || '',
-  };
-}
-const photoZoom = $('#photo-zoom');
-const detailButton = $('#btn-detail');
-const detailView = createDetailReader(reader, {
-  onActivity: touched, onSlide: updateDetailRoute, onImageError: reportImageError,
-});
-const emptyPage = {
-  title: '本主题暂无可用页面',
-  slides: [{ id: 'empty', text: '请检查展项资料中的分页文件夹，修正后刷新展项。' }],
-  highlights: [], stories: [],
-};
+const panelBody = $('#panel-body');
+
 let stageScale = 1;
 function fitStage() {
   stageScale = Math.min(window.innerWidth / STAGE_W, window.innerHeight / STAGE_H);
@@ -57,451 +44,459 @@ function fitStage() {
   cube?.resize(stageScale);
 }
 
-// ------------------------------------------------------------------ cube face textures
-const cubeFaces = [];
-
-function drawCubeFaces() {
-  const pages = pagesFor(state.index);
-  cubeFaces.slice(0, topicCount(state.index)).forEach((face, index) => {
-    face.accents = drawFaceArt(face.canvas, faceMarks(faceFor(state.index, index), pages), index);
+// ------------------------------------------------------------------ cube faces
+const cubeFaces = Array.from({ length: FACE_COUNT }, () => {
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = FACE_TEXTURE_SIZE;
+  return { canvas, accents: 0 };
+});
+// iconProgress 0 leaves the front face as plain glass; 1 shows the finished icon.
+function drawCubeFaces(theme, iconProgress = 1) {
+  cubeFaces.forEach((face, index) => {
+    face.accents = drawFaceArt(face.canvas, index === 0 ? faceIcons[theme] : null, index, iconProgress);
   });
 }
 
 function loadImage(src) {
-  return new Promise((res) => {
-    const im = new Image();
-    im.onload = () => res(im);
-    im.onerror = () => res(null);
-    im.src = src;
+  return new Promise(resolve => {
+    const image = new Image();
+    image.onload = () => resolve(image);
+    image.onerror = () => resolve(null);
+    image.src = src;
   });
 }
 
-// ------------------------------------------------------------------ DOM rendering
-const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-
-// Text that does not depend on the theme.
-function renderChrome() {
-  document.documentElement.lang = state.lang === 'zh' ? 'zh-CN' : 'en';
-  stage.dataset.lang = state.lang;
-  $('#brand').textContent = L(SITE.brand);
-  $('#mast-wordmark').textContent = L(SITE.title);
-  const themeButtons = THEMES.map((th, i) => '<button type="button" data-i="' + i + '">' + iconHTML(THEME_ICONS[i]) + '<span>' + esc(L(th.title)) + '</span></button>').join('');
-  $('#menu').innerHTML = themeButtons;
-  $('#detail-menu-items').innerHTML = themeButtons;
-  $('#theme-shortcuts').innerHTML = THEMES.map((theme, index) =>
-    `<button type="button" data-i="${index}" aria-label="${esc(L(theme.title))}" title="${esc(L(theme.title))}">${iconHTML(THEME_ICONS[index])}</button>`).join('');
+// ------------------------------------------------------------------ tabs
+// Folder tabs: each one's sides are S-curves, so neighbours share an edge.
+const TAB = { w: 1860, h: 228, slope: 128, r: 40, bottoms: [0, 720, 1305, 1860] }; // w = --frame-w
+// Outline of a tab without its bottom edge.
+function tabOutline(i) {
+  const { slope, r, bottoms } = TAB;
+  const h = TAB.h + 6; // the closing edge runs below the view box so it is never stroked
+  const b0 = bottoms[i], b1 = bottoms[i + 1];
+  const right = b1 === TAB.w
+    ? `L${b1 - slope - r} 0 C${b1 - slope + 30} 0 ${b1 - 34} ${h * .55} ${b1} ${h}`
+    : `L${b1 - slope} 0 C${b1 - slope + 78} 0 ${b1 - 50} ${h} ${b1} ${h}`;
+  const left = i === 0
+    ? `M0 ${h} C0 ${r * .45} 0 0 ${r} 0`
+    : `M${b0} ${h} C${b0 - 50} ${h} ${b0 - slope + 78} 0 ${b0 - slope} 0`;
+  return `${left} ${right}`;
 }
-
-const innovationShortcuts = ['policy', 'technology', 'results'];
-
-function renderTheme() {
-  $$('#menu button, #theme-shortcuts button').forEach(button => {
-    const active = Number(button.dataset.i) === state.index;
-    button.classList.toggle('on', active);
-    button.setAttribute('aria-pressed', String(active));
+const tabPath = i => `${tabOutline(i)} Z`;
+function renderTabs() {
+  const shapes = THEMES.map((_, i) => `<path class="tab-shape" data-i="${i}" d="${tabPath(i)}"/>`).join('');
+  $('#tab-shapes').setAttribute('viewBox', `0 0 ${TAB.w} ${TAB.h}`);
+  $('#tab-shapes').innerHTML = `<defs>
+      <linearGradient id="tab-on" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2f6f82"/><stop offset="1" stop-color="#1d4255"/></linearGradient>
+      <linearGradient id="tab-off" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1b3044"/><stop offset="1" stop-color="#172a3d"/></linearGradient>
+      <linearGradient id="tab-edge" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#8fe6f6"/><stop offset=".7" stop-color="#5fc3da"/><stop offset="1" stop-color="#5fc3da" stop-opacity="0"/></linearGradient>
+      <filter id="tab-blur" x="-10%" y="-40%" width="120%" height="180%"><feGaussianBlur stdDeviation="7"/></filter>
+    </defs>${shapes}`;
+  // One highlight layer per tab (fill, blurred halo, crisp edge). Switching slides and cross-fades
+  // these layers with transform and opacity only, which the GPU animates even while the page is busy.
+  $('#tab-highlights').innerHTML = THEMES.map((_, i) => `<div class="tab-hl" data-i="${i}">
+      <svg viewBox="0 0 ${TAB.w} ${TAB.h}" aria-hidden="true">
+        <path class="hl-fill" d="${tabPath(i)}"/><path class="hl-halo" filter="url(#tab-blur)" d="${tabOutline(i)}"/><path class="hl-edge" d="${tabOutline(i)}"/>
+      </svg></div>`).join('');
+  $('#tab-buttons').innerHTML = THEMES.map((theme, i) => {
+    const left = i === 0 ? 0 : TAB.bottoms[i] - TAB.slope;
+    const width = TAB.bottoms[i + 1] - TAB.slope - left;
+    return `<button type="button" role="tab" data-i="${i}" style="left:${left}px;width:${width}px">${iconHTML(theme.icon)}<span>${esc(theme.title)}</span></button>`;
+  }).join('');
+}
+// Horizontal centre of each tab, used to slide the highlight from one tab to the next.
+const tabCentre = i => (TAB.bottoms[i] + TAB.bottoms[i + 1] - TAB.slope) / 2;
+const SLIDE = { duration: 600, easing: 'cubic-bezier(.3, .8, .25, 1)' };
+let shownTab = null;
+function slideHighlight(next) {
+  const previous = shownTab;
+  shownTab = next;
+  const layers = $$('.tab-hl');
+  layers.forEach(layer => {
+    layer.getAnimations().forEach(animation => animation.cancel());
+    layer.style.opacity = Number(layer.dataset.i) === next ? 1 : 0;
   });
-  const stats = $('#home-stats');
-  stats.innerHTML = (homeFor(state.index).stats ?? []).map(({ v, u, l }) =>
-    `<div><dt>${esc(l)}</dt><dd>${esc(v)}${u ? `<small>${esc(u)}</small>` : ''}</dd></div>`).join('');
-  stats.hidden = !stats.childElementCount;
-
-  const faces = Array.from({ length: topicCount(state.index) }, (_, index) => ({ index, ...faceFor(state.index, index) }));
-  const prioritized = state.index === 2
-    ? innovationShortcuts.flatMap(target => faces.filter(face => face.target.split('/')[0] === target).slice(0, 1))
-    : [];
-  const shortcuts = [...prioritized, ...faces.filter(face => !prioritized.includes(face))].slice(0, 3);
-  $('#topic-shortcuts').innerHTML = shortcuts.map(({ index, title, icon }) =>
-    `<button type="button" data-face="${index}" aria-label="${esc(title)}" title="${esc(title)}">${iconHTML(icon)}</button>`).join('');
-  renderFace();
+  if (previous === null || previous === next) return;
+  const dx = tabCentre(previous) - tabCentre(next);
+  layers[next].animate([{ transform: `translateX(${dx}px)`, opacity: .2 }, { transform: 'none', opacity: 1 }], SLIDE);
+  layers[previous].animate([{ transform: 'none', opacity: 1 }, { transform: `translateX(${-dx}px)`, opacity: 0 }], SLIDE);
+}
+function markActiveTab() {
+  slideHighlight(state.index);
+  $$('#tab-buttons button').forEach(button => {
+    const on = Number(button.dataset.i) === state.index;
+    button.classList.toggle('on', on);
+    button.setAttribute('aria-selected', String(on));
+  });
 }
 
-function updateDetailButton() {
-  detailButton.disabled = stage.dataset.pending === 'true' ||
-    ['drag', 'snap', 'theme'].includes(stage.dataset.phase) || !pagesFor(state.index).length;
-}
+// ------------------------------------------------------------------ panel content
+const paragraph = text => `<p>${rich(text)}</p>`;
+const figure = (src, caption = []) => !src ? '' : `<figure class="photo">
+    <img src="${src}" alt="" draggable="false" decoding="async">
+    ${caption.length ? `<figcaption><small>${esc(caption[0])}</small><b>${esc(caption[1] ?? '')}</b></figcaption>` : ''}
+  </figure>`;
 
-function toggleDetailMenu(open, restoreFocus = false) {
-  detailMenu.hidden = !open;
-  menuToggle.setAttribute('aria-expanded', String(open));
-  if (open) {
-    touched();
-    detailView.pause();
-    $('button[aria-current="true"]', detailMenu)?.focus({ preventScroll: true });
+const blockHTML = {
+  item: ({ heading, text }) => `<div class="item"><h3>${esc(heading)}</h3>${paragraph(text)}</div>`,
+  stats: ({ items }) => `<div class="stats">${items.map(({ tag, label, value, unit }) => `<div class="stat">
+      <span class="stat-tag">${esc(tag)}</span>
+      <span class="stat-label">${esc(label)}</span><b>${esc(value)}</b><span class="stat-unit">${esc(unit)}</span>
+    </div>`).join('')}</div>`,
+  figure: ({ heading, image, caption, text }) => `<h3 class="lead">${esc(heading)}</h3>${image
+    ? `<div class="media">${figure(image, caption)}<div class="media-text">${paragraph(text)}</div></div>`
+    : paragraph(text)}`,
+  section: ({ tag, heading, text, image, fields }) => `<section class="topic">
+      <h3>${tag ? `<span class="tag">${esc(tag)}</span>` : ''}${esc(heading)}</h3>
+      ${image ? `<div class="media">${figure(image)}<div class="media-text">${paragraph(text)}</div></div>` : paragraph(text)}
+      ${(fields ?? []).map(field => `<div class="field"><h4>${esc(field.name)}</h4>${field.items.map(item =>
+        `<div class="field-item"><span class="field-icon">${iconHTML(item.icon)}</span>${paragraph(item.text)}</div>`).join('')}</div>`).join('')}
+    </section>`,
+};
+
+// Text is written on character by character, like a light pen moving through the lines.
+// Each character gets its own start time (--d); pictures and cards rise in when the writing reaches them.
+const WRITE = {
+  titleStart: 120, titleStep: 55, // the panel title, one character at a time
+  bodyStart: 420, bodyStep: 7,    // body text: about 140 characters a second
+  bodyLast: 3000,                 // text below the first screen fades in as whole runs at this time
+};
+// Elements that wait for the writing: pictures and cards, and the heading markers and 案例 tags.
+const POP = '.photo, .stat, .field-item, .topic h3, .tag';
+function writeOn(root, start, step, last = Infinity) {
+  let index = 0;
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT);
+  const textNodes = [];
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    if (node.nodeType === Node.ELEMENT_NODE) {
+      if (node.matches(POP)) node.style.setProperty('--d', `${Math.min(last, start + index * step)}ms`);
+    } else if (node.nodeValue.trim()) {
+      textNodes.push([node, index]);
+      index += node.nodeValue.length;
+    }
   }
-  else if (restoreFocus) menuToggle.focus({ preventScroll: true });
-}
-
-function updateDetailRoute() {
-  const url = new URL(location.href);
-  if (state.mode === 'detail') {
-    const slug = pagesFor(state.detailTheme)[state.page]?.id;
-    url.hash = [THEMES[state.detailTheme].id, slug, detailView.slideId].filter(Boolean).join('/');
-  } else url.hash = '';
-  if (url.href !== location.href) history.replaceState(history.state, '', url);
-}
-
-function renderDetail(direction = 0, slideId) {
-  const pages = pagesFor(state.detailTheme);
-  detailView.render(pages[state.page] ?? emptyPage, {
-    theme: L(THEMES[state.detailTheme].title), pageIndex: pages.length ? state.page : -1, count: pages.length, slideId, direction,
-  });
-  $('#detail-prev').disabled = state.page === 0;
-  $('#detail-next').disabled = state.page >= pages.length - 1;
-  $$('#detail-menu-items button').forEach(button => {
-    button.setAttribute('aria-current', String(Number(button.dataset.i) === state.detailTheme));
-  });
-  updateDetailRoute();
-}
-
-function showPage(page) {
-  const next = Math.max(0, Math.min(pagesFor(state.detailTheme).length - 1, page));
-  if (next === state.page) return;
-  const direction = Math.sign(next - state.page);
-  state.page = next;
-  renderDetail(direction);
-}
-
-function enterDetail(theme, target = '') {
-  touched();
-  const [pageId, slideId] = target.split('/');
-  const pages = pagesFor(theme);
-  const page = /^\d+$/.test(pageId) ? Number(pageId) - 1 : pages.findIndex(item => item.id === pageId);
-  state.detailTheme = theme;
-  state.page = Math.max(0, Math.min(pages.length - 1, page));
-  setMode('detail');
-  toggleDetailMenu(false);
-  renderDetail(0, slideId);
-  $('.reader-scroll', reader).focus({ preventScroll: true });
-}
-
-function openFaceDetail() {
-  if (detailButton.disabled || state.mode !== 'home') return;
-  enterDetail(state.index, faceFor(state.index, state.face).target);
-}
-
-function readDetailRoute() {
-  const [id, page, slide] = location.hash.slice(1).split('/');
-  const theme = THEMES.findIndex(item => item.id === id);
-  if (theme >= 0) enterDetail(theme, [page, slide].filter(Boolean).join('/'));
-  else if (state.mode === 'detail') setMode('home');
-}
-
-let renderedTopic;
-let homeCarousel;
-function renderFace() {
-  const topic = `${state.index}/${state.face}`;
-  if (topic === renderedTopic) return;
-  renderedTopic = topic;
-  const face = faceFor(state.index, state.face);
-  $$('#topic-shortcuts button').forEach(button => {
-    button.setAttribute('aria-pressed', String(Number(button.dataset.face) === state.face));
-  });
-  updateDetailButton();
-  const heading = $('#home-topic-title');
-  heading.textContent = face.title;
-  homeCarousel?.pause();
-  homeCarousel = renderHomeContent($('#home-topic-body'), face, pagesFor(state.index), homeFor(state.index), reportImageError, heading);
-  if (state.mode === 'home') homeCarousel.resume();
-}
-
-// Theme changes are serialized; the latest requested theme wins while animating.
-let cube, lastTouch=0, themeRequest=0, faceRequest=0;
-let pendingFace = null;
-const activePointers=new Set();
-const demo={active:false,turns:0,nextAt:Infinity,working:false,generation:0};
-async function selectTheme(index,{automatic=false}={}) {
-  const request=++themeRequest;
-  if(!automatic)touched();
-  faceRequest++;
-  pendingFace = null;
-  stage.dataset.pending='true';
-  updateDetailButton();
-  while(cube.busy || stage.dataset.phase === 'drag') {
-    await new Promise(resolve => setTimeout(resolve,40));
-    if(request!==themeRequest)return;
+  // Characters written before `last` get their own span; whatever follows is kept as one span that
+  // fades in at `last`, so only text on the first screen is animated character by character.
+  const piece = (text, delay) => {
+    const span = document.createElement('span');
+    span.className = 'ch';
+    span.textContent = text;
+    span.style.setProperty('--d', `${delay}ms`);
+    return span;
+  };
+  for (const [node, first] of textNodes) {
+    const characters = Array.from(node.nodeValue);
+    const letters = document.createDocumentFragment();
+    const split = Math.max(0, Math.min(characters.length, Math.ceil((last - start) / step) - first));
+    characters.slice(0, split).forEach((character, offset) => letters.append(piece(character, start + (first + offset) * step)));
+    if (split < characters.length) letters.append(piece(characters.slice(split).join(''), last));
+    node.replaceWith(letters);
   }
-  if(request!==themeRequest)return;
-  await cube.switchTheme(topicCount(index), () => {
+}
+
+function renderPanel() {
+  const theme = THEMES[state.index];
+  const title = $('#panel-title');
+  title.textContent = theme.title;
+  panelBody.innerHTML = theme.blocks.map(block => blockHTML[block.type](block)).join('');
+  stopGlide();
+  panelBody.scrollTop = 0;
+  writeOn(title, WRITE.titleStart, WRITE.titleStep);
+  writeOn(panelBody, WRITE.bodyStart, WRITE.bodyStep, WRITE.bodyLast);
+  // One scan of light runs down the panel, paced to reach the bottom as the writing does.
+  const scan = $('#panel-scan');
+  scan.classList.remove('go');
+  scan.style.animationDuration = `${scanDuration()}ms`;
+  void scan.offsetWidth;
+  scan.classList.add('go');
+}
+
+// Time at which the last character on the first screen is written; the scan finishes just before it.
+// (平台建设, whose text ends mid-panel, gives about 1.6 s; the longer modules about 2.7-2.9 s.)
+function scanDuration() {
+  const bottom = panelBody.getBoundingClientRect().bottom;
+  const letters = $$('.ch', panelBody);
+  let writtenBy = WRITE.bodyStart;
+  for (let i = letters.length - 1; i >= 0; i--) {
+    if (letters[i].getBoundingClientRect().top < bottom) {
+      writtenBy = parseFloat(letters[i].style.getPropertyValue('--d'));
+      break;
+    }
+  }
+  return Math.max(1200, Math.min(writtenBy, WRITE.bodyLast) - 60);
+}
+
+// Two points of light run clockwise round the panel's four edges, half a lap apart. Each edge has
+// its own light; its run is timed to start as the previous edge's light reaches the corner, so the
+// light seems to turn the corner. Only transforms are animated, which the GPU handles on its own.
+const BEAM_LAP_MS = 11000;
+function startBeams() {
+  const fx = $('#panel-fx');
+  $$('.beam', fx).forEach(beam => beam.remove());
+  const W = fx.clientWidth, H = fx.clientHeight;
+  const LH = 480, LV = 300; // lengths of the horizontal and vertical lights
+  const lap = 2 * W + 2 * H;
+  const speed = lap / BEAM_LAP_MS;
+  const sides = [
+    { cls: 'beam-t', at: 0, run: W + LH, from: `translateX(${-LH}px)`, to: `translateX(${W}px)` },
+    { cls: 'beam-r', at: W, run: H + LV, from: `translateY(${-LV}px)`, to: `translateY(${H}px)` },
+    { cls: 'beam-b', at: W + H, run: W + LH, from: `translateX(${W}px)`, to: `translateX(${-LH}px)` },
+    { cls: 'beam-l', at: 2 * W + H, run: H + LV, from: `translateY(${H}px)`, to: `translateY(${-LV}px)` },
+  ];
+  for (const phase of [0, .5]) {
+    for (const side of sides) {
+      const beam = document.createElement('i');
+      beam.className = `beam ${side.cls}`;
+      fx.append(beam);
+      const end = side.run / lap;
+      const start = (side.at / speed + phase * BEAM_LAP_MS) % BEAM_LAP_MS;
+      beam.animate([
+        { offset: 0, transform: side.from },
+        { offset: end, transform: side.to },
+        { offset: 1, transform: side.to },
+      ], { duration: BEAM_LAP_MS, delay: start - BEAM_LAP_MS, iterations: Infinity, easing: 'linear' });
+    }
+  }
+}
+
+// ------------------------------------------------------------------ dragging the panel text
+// The text is moved by hand: a finger moving up brings the text below into view, and a flick keeps
+// it gliding for a moment. There is no scroll bar.
+const drag = { id: null, y: 0, top: 0, lastY: 0, lastT: 0, velocity: 0, glide: 0 };
+function stopGlide() { cancelAnimationFrame(drag.glide); drag.glide = 0; }
+function bindPanelDrag() {
+  panelBody.addEventListener('pointerdown', e => {
+    if (drag.id !== null || (e.pointerType === 'mouse' && e.button !== 0)) return;
+    stopGlide();
+    drag.id = e.pointerId;
+    drag.y = drag.lastY = e.clientY;
+    drag.top = panelBody.scrollTop;
+    drag.lastT = performance.now();
+    drag.velocity = 0;
+    panelBody.setPointerCapture(e.pointerId);
+    panelBody.classList.add('dragging');
+  });
+  panelBody.addEventListener('pointermove', e => {
+    if (e.pointerId !== drag.id) return;
+    const now = performance.now();
+    panelBody.scrollTop = drag.top - (e.clientY - drag.y) / stageScale;
+    const dt = Math.max(1, now - drag.lastT);
+    // stage pixels per ms, smoothed; positive = content moving up (scrolling down)
+    drag.velocity = .7 * (-(e.clientY - drag.lastY) / stageScale / dt) + .3 * drag.velocity;
+    drag.lastY = e.clientY;
+    drag.lastT = now;
+  });
+  const release = e => {
+    if (e.pointerId !== drag.id) return;
+    drag.id = null;
+    panelBody.classList.remove('dragging');
+    if (performance.now() - drag.lastT > 80) drag.velocity = 0; // the finger stopped before lifting
+    let velocity = drag.velocity, last = performance.now();
+    const glide = now => {
+      const dt = now - last;
+      last = now;
+      velocity *= Math.pow(.996, dt);
+      const before = panelBody.scrollTop;
+      panelBody.scrollTop = before + velocity * dt;
+      if (Math.abs(velocity) > .02 && panelBody.scrollTop !== before) drag.glide = requestAnimationFrame(glide);
+      else drag.glide = 0;
+    };
+    if (Math.abs(velocity) > .05) drag.glide = requestAnimationFrame(glide);
+  };
+  panelBody.addEventListener('pointerup', release);
+  panelBody.addEventListener('pointercancel', release);
+}
+
+// ------------------------------------------------------------------ themes, faces and the idle demo
+let cube, cubeTheme = 0, lastTouch = 0, themeRequest = 0;
+const activePointers = new Set();
+const demo = { active: false, nextAt: Infinity, working: false, generation: 0 };
+const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+// The panel follows a tab at once; the cube plays its assemble animation and catches up.
+// Theme changes are serialized; the latest requested theme wins while the cube is animating.
+// Work is spread over frames: the tab highlight starts first and is handed to the GPU, then the
+// panel is rebuilt, then the cube starts. One long task would hold the highlight still until it ends.
+const frames = n => new Promise(resolve => {
+  const step = () => (--n > 0 ? requestAnimationFrame(step) : resolve());
+  requestAnimationFrame(step);
+});
+async function selectTheme(index, { automatic = false } = {}) {
+  if (!automatic) touched();
+  const request = ++themeRequest;
+  if (index !== state.index) {
     state.index = index;
-    state.face = 0;
-    drawCubeFaces();
-    renderTheme();
-  });
-  if (request !== themeRequest) return;
-  stage.dataset.pending = 'false';
-  updateDetailButton();
-}
-
-function setMode(mode, restoreFocus = false) {
-  if (state.mode === mode) return;
-  const detail = mode === 'detail';
-  state.mode = mode;
-  stage.dataset.mode = mode;
-  reader.inert = !detail;
-  $('#detail-controls').hidden = !detail;
-  $('#exhibit-console').inert = detail;
-  $('#face-shortcuts').inert = detail;
-  cube.setPose(mode);
-  if (detail) homeCarousel?.pause();
-  if (!detail) {
-    homeCarousel?.resume();
-    detailView.pause();
-    if (photoZoom.open) photoZoom.close();
-    toggleDetailMenu(false);
-    updateDetailRoute();
-    if (restoreFocus) detailButton.focus({ preventScroll: true });
+    markActiveTab();
+    await frames(2);
+    if (request !== themeRequest) return;
+    renderPanel();
+    await frames(2);
+    if (request !== themeRequest) return;
   }
-}
-function touched(){
-  lastTouch=performance.now();
-  if(demo.active){demo.active=false;demo.generation++;cube?.cancelAutomatic();}
-  demo.turns=0;stage.dataset.idle='false';
-}
-async function advanceDemo(){
-  if(demo.working||cube.busy||state.mode!=='home'||stage.dataset.pending==='true')return;
-  demo.working=true;const generation=demo.generation;
-  demo.nextAt=performance.now()+DEMO_INTERVAL;
-  try{
-    const count = topicCount(state.index);
-    if (count > 1 && demo.turns < 2) {
-      const completed = await cube.goTo((cube.front + 1) % count, {duration:.7, automatic:true, direction:1});
-      if(completed&&demo.active&&generation===demo.generation)demo.turns++;
-    }else{
-      await selectTheme((state.index+1)%THEMES.length,{automatic:true});
-      if(demo.active&&generation===demo.generation){demo.turns=0;demo.nextAt=performance.now()+DEMO_INTERVAL;}
-    }
-  }finally{demo.working=false;}
-}
-function heartbeat(){
-  const now=performance.now();
-  const timeout = state.mode === 'detail' ? READER_IDLE_AFTER : IDLE_AFTER;
-  if(!demo.active&&!activePointers.size&&now-lastTouch>=timeout){
-    demo.active=true;demo.turns=0;demo.generation++;
-    demo.nextAt=now+DEMO_INTERVAL;stage.dataset.idle='true';
-    if(state.mode==='detail')setMode('home');
+  while (cube.busy) {
+    await wait(40);
+    if (request !== themeRequest) return;
   }
-  if(demo.active&&now>=demo.nextAt)void advanceDemo();
+  if (cubeTheme === index) return;
+  await cube.switchTheme(FACE_COUNT, () => {
+    cubeTheme = index;
+    iconTrace++; // stop tracing the previous module's icon
+    // The cube reassembles with a blank front … (only the front changes; the other faces are plain glass)
+    cubeFaces[0].accents = drawFaceArt(cubeFaces[0].canvas, null, 0);
+  }, [0]);
+  if (cubeTheme === index) traceIcon(index); // … and the new icon is then drawn on in light
 }
 
-function stepFace(step) {
-  const count = topicCount(state.index);
-  return selectFace(((pendingFace ?? cube.front) + step + count) % count, step);
+// The module icon is revealed on the front face by a sweep of light, then the glass flashes once.
+const ICON_TRACE_MS = 950;
+let iconTrace = 0;
+function traceIcon(theme) {
+  const token = ++iconTrace;
+  const start = performance.now();
+  const face = cubeFaces[0];
+  const step = now => {
+    if (token !== iconTrace) return;
+    const t = Math.min(1, (now - start) / ICON_TRACE_MS);
+    const eased = 1 - Math.pow(1 - t, 2.2);
+    face.accents = drawFaceArt(face.canvas, faceIcons[theme], 0, eased);
+    cube.refreshFace(0);
+    if (t < 1) requestAnimationFrame(step);
+    else cube.firePulse(.55);
+  };
+  requestAnimationFrame(step);
 }
 
-async function selectFace(index, direction) {
-  touched();
-  if (state.mode !== 'home' || stage.dataset.pending === 'true' || stage.dataset.phase === 'drag') return;
-  const count = topicCount(state.index);
-  if (count < 2) return;
-  const request = ++faceRequest;
-  pendingFace = index;
+function touched() {
+  lastTouch = performance.now();
+  if (demo.active) { demo.active = false; demo.generation++; }
+  stage.dataset.idle = 'false';
+}
+// After a quiet spell the exhibit walks through the three modules on its own.
+async function advanceDemo() {
+  if (demo.working || cube.busy) return;
+  demo.working = true;
   try {
-    while (cube.busy) {
-      await new Promise(resolve => setTimeout(resolve, 32));
-      if (request !== faceRequest || state.mode !== 'home' || stage.dataset.pending === 'true' ||
-          stage.dataset.phase === 'drag') return;
-    }
-    await cube.goTo(index, {duration:.7, direction});
-  } finally {
-    if (request === faceRequest) pendingFace = null;
+    await selectTheme((state.index + 1) % THEMES.length, { automatic: true });
+    demo.nextAt = performance.now() + DEMO_INTERVAL;
+  } finally { demo.working = false; }
+}
+function heartbeat() {
+  const now = performance.now();
+  if (isConfigOpen()) { lastTouch = now; return; } // no demo while the settings dialog is open
+  if (!demo.active && !activePointers.size && now - lastTouch >= IDLE_AFTER) {
+    demo.active = true; demo.generation++;
+    demo.nextAt = now + DEMO_INTERVAL; stage.dataset.idle = 'true';
   }
+  if (demo.active && now >= demo.nextAt) void advanceDemo();
 }
 
+// ------------------------------------------------------------------ input
+// The cube is not draggable; the tabs are the only control.
 function bind() {
-  let grip=null;
-  stage.addEventListener('pointerdown',e=>{
-    activePointers.add(e.pointerId);touched();
-    if(state.mode!=='home'||e.target.closest('button,#reader,#exhibit-console')||stage.dataset.pending==='true')return;
-    if(!cube.hit(e.clientX,e.clientY)||!cube.beginDrag())return;
-    grip={id:e.pointerId,x:e.clientX,y:e.clientY};stage.setPointerCapture(e.pointerId);
-  });
-  stage.addEventListener('pointermove',e=>{
-    if(!grip||grip.id!==e.pointerId)return;
-    cube.drag((e.clientX-grip.x)/stageScale,(e.clientY-grip.y)/stageScale);
-    grip.x=e.clientX;grip.y=e.clientY;touched();
-  });
-  const release=e=>{
-    if(!grip||grip.id!==e.pointerId)return;grip=null;
-    if(stage.hasPointerCapture(e.pointerId))stage.releasePointerCapture(e.pointerId);
-    cube.endDrag();touched();
-  };
-  stage.addEventListener('pointerup',release);stage.addEventListener('pointercancel',release);
-  stage.addEventListener('lostpointercapture',release);
-  const onThemeClick = e => {
+  stage.addEventListener('pointerdown', e => { activePointers.add(e.pointerId); touched(); });
+  const contactEnd = e => { if (activePointers.delete(e.pointerId)) touched(); };
+  window.addEventListener('pointerup', contactEnd);
+  window.addEventListener('pointercancel', contactEnd);
+
+  $('#tab-buttons').addEventListener('click', e => {
     const button = e.target.closest('button[data-i]');
-    if (button && Number(button.dataset.i) !== state.index) void selectTheme(Number(button.dataset.i));
+    if (button) void selectTheme(Number(button.dataset.i));
+  });
+  bindPanelDrag();
+  panelBody.addEventListener('scroll', touched, { passive: true });
+  stage.addEventListener('wheel', touched, { passive: true });
+  stage.addEventListener('contextmenu', e => e.preventDefault());
+  window.addEventListener('keydown', touched);
+  bindSettingsTriggers();
+  window.addEventListener('resize', fitStage);
+}
+
+// Three ways into the hidden settings dialog, in case one is unavailable on site:
+// - Ctrl+Alt+D (checked before anything else on the page sees the key; letter or key position both count);
+// - press and hold the 创新驱动 title for 3 seconds (touch screens without a keyboard);
+// - open the page as index.html#config.
+const HOLD_TO_CONFIGURE_MS = 3000;
+function bindSettingsTriggers() {
+  document.addEventListener('keydown', e => {
+    const isD = e.code === 'KeyD' || e.key?.toLowerCase() === 'd' || e.keyCode === 68;
+    if (e.ctrlKey && e.altKey && isD) { e.preventDefault(); openSettings(); }
+  }, true);
+
+  const hold = { id: null, x: 0, y: 0, timer: 0 };
+  const cancel = () => { clearTimeout(hold.timer); hold.id = null; };
+  stage.addEventListener('pointerdown', e => {
+    const box = $('#title').getBoundingClientRect();
+    if (e.clientX < box.left || e.clientX > box.right || e.clientY < box.top || e.clientY > box.bottom) return;
+    cancel();
+    Object.assign(hold, { id: e.pointerId, x: e.clientX, y: e.clientY });
+    hold.timer = setTimeout(() => { hold.id = null; openSettings(); }, HOLD_TO_CONFIGURE_MS);
+  });
+  window.addEventListener('pointermove', e => {
+    if (e.pointerId === hold.id && Math.hypot(e.clientX - hold.x, e.clientY - hold.y) > 30) cancel();
+  });
+  window.addEventListener('pointerup', e => { if (e.pointerId === hold.id) cancel(); });
+  window.addEventListener('pointercancel', e => { if (e.pointerId === hold.id) cancel(); });
+
+  const fromAddress = () => {
+    if (location.hash !== '#config') return;
+    history.replaceState(null, '', location.pathname + location.search); // so #config can be used again
+    openSettings();
   };
-  $('#menu').addEventListener('click', onThemeClick);
-  $('#theme-shortcuts').addEventListener('click', onThemeClick);
-  $('#topic-shortcuts').addEventListener('click', event => {
-    const button = event.target.closest('button[data-face]');
-    if (button) void selectFace(Number(button.dataset.face));
-  });
-  bindDetail();
-  window.addEventListener('keydown', e => {
-    touched();
-    if (photoZoom.open) return;
-    if (e.target.closest('button') && (e.key === 'Enter' || e.key === ' ')) return;
-    if (e.key === 'Escape') {
-      if (!detailMenu.hidden) toggleDetailMenu(false, true);
-      else setMode('home', true);
-      return;
-    }
-    if (!detailMenu.hidden) return;
-    if (e.key === 'Enter' && state.mode === 'home' && !e.target.closest('#exhibit-console')) openFaceDetail();
-    if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
-    e.preventDefault();
-    const step = e.key === 'ArrowLeft' ? -1 : 1;
-    if (state.mode === 'detail') showPage(state.page + step);
-    else void stepFace(step);
-  });
-  stage.addEventListener('wheel',touched,{passive:true});
-  const contactEnd=e=>{if(activePointers.delete(e.pointerId))touched();};
-  window.addEventListener('pointerup',contactEnd);
-  window.addEventListener('pointercancel',contactEnd);
-  stage.addEventListener('contextmenu',e=>e.preventDefault());
-  window.addEventListener('resize',fitStage);
+  window.addEventListener('hashchange', fromAddress);
+  fromAddress();
 }
 
-function bindDetail() {
-  stage.addEventListener('pointerdown', event => {
-    if (!detailMenu.hidden && !event.target.closest('#detail-menu, #detail-menu-toggle')) toggleDetailMenu(false);
+function openSettings() {
+  if (isConfigOpen() || !siteConfig) return;
+  openConfigPanel({
+    config: siteConfig,
+    source: configSource,
+    defaults: { background: BACKGROUND, icons: FACE_ICON_SOURCES },
+    save: saveConfig,
+    reset: resetConfig,
+    apply: () => {
+      history.replaceState(null, '', location.pathname + location.search); // don't reopen after #config
+      location.reload();
+    },
   });
-  let start = null;
-  reader.addEventListener('pointerdown', e => {
-    if (!detailMenu.hidden || start || e.target.closest('button, summary')) return;
-    start = { id: e.pointerId, x: e.clientX, y: e.clientY, carousel: detailView.isCarousel(e.target) };
-  });
-  window.addEventListener('pointercancel', e => {
-    if (start?.id === e.pointerId) start = null;
-  });
-  window.addEventListener('pointerup', e => {
-    if (start?.id !== e.pointerId) return;
-    const gesture = start;
-    start = null;
-    if (state.mode !== 'detail') return;
-    const dx = (e.clientX - gesture.x) / stageScale;
-    const dy = (e.clientY - gesture.y) / stageScale;
-    if (Math.abs(dx) > 115 && Math.abs(dx) > Math.abs(dy) * 1.5) {
-      const direction = dx < 0 ? 1 : -1;
-      if (gesture.carousel) detailView.step(direction);
-      else showPage(state.page + direction);
-    }
-  });
-  menuToggle.addEventListener('click', () => toggleDetailMenu(detailMenu.hidden, true));
-  detailMenu.addEventListener('click', e => {
-    const button = e.target.closest('button[data-i]');
-    if (!button) return;
-    const theme = Number(button.dataset.i);
-    if (theme !== state.detailTheme) enterDetail(theme);
-    toggleDetailMenu(false, true);
-  });
-  $('#detail-prev').addEventListener('click', () => showPage(state.page - 1));
-  $('#detail-next').addEventListener('click', () => showPage(state.page + 1));
-  $('#btn-detail').addEventListener('click',openFaceDetail);
-  $('#detail-home').addEventListener('click', () => setMode('home', true));
-  reader.addEventListener('click', event => {
-    const image = event.target.closest('.reader-photo-frame')?.querySelector('img');
-    if (!image?.naturalWidth) return;
-    const expandedImage = $('img', photoZoom);
-    expandedImage.src = image.currentSrc;
-    expandedImage.alt = image.alt;
-    const rotation = image.style.getPropertyValue('--photo-turn');
-    photoZoom.classList.toggle('is-rotated', Boolean(rotation));
-    expandedImage.style.setProperty('--photo-turn', rotation);
-    touched();
-    photoZoom.showModal();
-  });
-  $('button', photoZoom).addEventListener('click', () => photoZoom.close());
-  photoZoom.addEventListener('click', event => {
-    if (event.target === photoZoom) photoZoom.close();
-  });
-  window.addEventListener('hashchange', readDetailRoute);
-}
-
-// ------------------------------------------------------------------ local folder diagnostics
-function updateFolderNotice() {
-  const notice = $('#folder-notice');
-  notice.hidden = !detailContent.issues.length;
-  $('#folder-issue-toggle').textContent = '资料检查 · ' + detailContent.issues.length + ' 项提示';
-  const lines = detailContent.issues.map(issue => {
-    const item = document.createElement('li');
-    item.textContent = issue.file + '：' + issue.message;
-    return item;
-  });
-  $('#folder-issue-list').replaceChildren(...lines);
-}
-
-function reportImageError(src) {
-  const file = decodeURIComponent(src.replace(/^\/media\/|^\.\/展项资料\//, ''));
-  if (detailContent.issues.some(issue => issue.file === file)) return;
-  detailContent.issues.push({ file, message: '浏览器无法解码图片。请用正常的原图替换，然后刷新。' });
-  updateFolderNotice();
-}
-
-async function readFolder() {
-  try {
-    let data;
-    if (location.protocol === 'file:') {
-      await new Promise((resolve, reject) => {
-        const script = document.createElement('script');
-        script.src = './dist/preview-data.js';
-        script.onload = resolve;
-        script.onerror = reject;
-        document.head.append(script);
-      });
-      data = window.exhibitPreviewData;
-    } else {
-      const response = await fetch('/api/exhibit-content', { cache: 'no-store' });
-      if (!response.ok) throw new Error('Local folder request failed');
-      data = await response.json();
-    }
-    if (!data?.themes || !data.home || !Array.isArray(data.issues)) throw new Error('Invalid folder response');
-    detailContent = data;
-  } catch {
-    detailContent.issues.push({ file: '本地资料服务', message: '当前无法读取。请双击启动展项，打开本地预览地址后刷新。' });
-  }
-  updateFolderNotice();
 }
 
 // ------------------------------------------------------------------ boot
 async function boot() {
+  ({ config: siteConfig, source: configSource } = await loadConfig());
+  THEMES = siteConfig.themes;
+  IDLE_AFTER = siteConfig.timing.idleSeconds * 1000;
+  DEMO_INTERVAL = siteConfig.timing.demoSeconds * 1000;
   fitStage();
-  renderChrome();
-  const [background] = await Promise.all([loadImage(BACKGROUND), readFolder()]);
-  const capacity = Math.max(...THEMES.map((_, index) => topicCount(index)));
-  for (let index = 0; index < capacity; index++) {
-    const canvas = document.createElement('canvas');
-    canvas.width = canvas.height = FACE_TEXTURE_SIZE;
-    cubeFaces.push({ canvas, accents: 0 });
-  }
-  drawCubeFaces();
-  cube = createCube($('#gl'), cubeFaces, topicCount(state.index), background);
+  $('#title').textContent = siteConfig.title;
+  $('#subtitle').textContent = siteConfig.subtitle;
+  if (siteConfig.background) $('#bg').style.backgroundImage = `url("${siteConfig.background}")`;
+  renderTabs();
+  markActiveTab();
+  renderPanel();
+  startBeams();
+  // A custom picture that fails to load falls back to the bundled one.
+  const [background, ...icons] = await Promise.all([
+    loadImage(siteConfig.background || BACKGROUND).then(image => image || loadImage(BACKGROUND)),
+    ...THEMES.map((theme, i) => loadImage(theme.cubeIcon || FACE_ICON_SOURCES[i]).then(image => image || loadImage(FACE_ICON_SOURCES[i]))),
+  ]);
+  faceIcons = icons;
+  drawCubeFaces(state.index);
+  cube = createCube($('#gl'), cubeFaces, FACE_COUNT, background);
   cube.cameraBloomEnabled = true;
-  cube.onFace(i=>{state.face=i;renderFace();});
-  cube.onPhase(phase => {
-    stage.dataset.phase = phase;
-    updateDetailButton();
-  });
-  window.__kiosk = { snapshot:()=>{
-    const detail = state.mode === 'detail';
-    const theme = detail ? state.detailTheme : state.index;
-    return {theme,face:state.face,topicCount:topicCount(theme),detail:state.page,mode:state.mode,title:detail?L(THEMES[theme].title):faceFor(theme, state.face).title,detailPages:pagesFor(theme).length};
-  }, faceImages:()=>cubeFaces.slice(0,topicCount(state.index)).map(({canvas})=>canvas.toDataURL()), demo:()=>({active:demo.active,turns:demo.turns,working:demo.working,nextIn:Math.max(0,demo.nextAt-performance.now()),inactiveFor:performance.now()-lastTouch}) };
+  cube.onPhase(phase => { stage.dataset.phase = phase; });
+  cube.setLayout(CUBE_CENTER_Y, CUBE_CENTER_Y);
+  window.__kiosk = {
+    faceImage: () => cubeFaces[0].canvas.toDataURL('image/jpeg', .6),
+    snapshot: () => ({ theme: state.index, cubeTheme, face: cube.front, title: THEMES[state.index].title }),
+    demo: () => ({ active: demo.active, working: demo.working, nextIn: Math.max(0, demo.nextAt - performance.now()) }),
+  };
   window.__cube = cube; // for diagnostics
-  cube.setLayout(1246, 1246);
   fitStage();
   bind();
-  $('#folder-issue-toggle').addEventListener('click', event => {
-    const issues = $('#folder-issues');
-    issues.hidden = !issues.hidden;
-    event.currentTarget.setAttribute('aria-expanded', String(!issues.hidden));
-  });
-  renderTheme();
   stage.classList.add('ready');
-  lastTouch=performance.now();stage.dataset.idle='false';
-
-  readDetailRoute();
+  lastTouch = performance.now();
+  stage.dataset.idle = 'false';
   setInterval(heartbeat, 100);
 }
 boot();

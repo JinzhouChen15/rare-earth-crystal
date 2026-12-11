@@ -3,86 +3,34 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
-<title>智汇沃土 · 创新驱动 · B 版</title>
-<link rel="stylesheet" href="styles.css">
-<link rel="stylesheet" href="crystal.css">
-<link rel="stylesheet" href="exhibit-blue.css">
-<link rel="stylesheet" href="exhibit-85.css">
-<link rel="stylesheet" href="detail-85.css">
+<title>创新驱动</title>
+<link rel="stylesheet" href="exhibit.css">
 <link rel="icon" href="data:,">
 </head>
 <body>
-<!--
-  Designed at 2160 × 3840 for an 85" floor-standing portrait screen (about 107 × 190 cm, 20 px per cm).
-  The page is laid out by height above the floor (see the zone notes in styles.css):
-  top = read from across the hall · middle = eye level · band = hand height · bottom = nothing to touch.
-  The stage scales to fit any window.
--->
-<div id="stage" data-mode="home" data-lang="zh">
+<!-- Designed at 2160 × 3840 for an 85" portrait touch screen. The stage scales to fit any window. -->
+<div id="stage">
   <div id="bg"></div>
-  <div id="glow"></div>
   <canvas id="gl"></canvas>
-  <div id="face-shortcuts">
-    <nav id="theme-shortcuts" class="face-rail" aria-label="一级主题快捷菜单"></nav>
-    <nav id="topic-shortcuts" class="face-rail" aria-label="重点专题快捷菜单"></nav>
+  <h1 id="title"></h1>
+  <p id="subtitle" lang="en"></p>
+  <div id="tabs" role="tablist">
+    <svg id="tab-shapes" aria-hidden="true"></svg>
+    <div id="tab-highlights"></div>
+    <div id="tab-buttons"></div>
   </div>
-
-  <!-- TOP · seen from across the hall, never touched -->
-  <header id="mast">
-    <div id="brand"></div>
-    <h1 id="mast-title">
-      <span class="mast-prefix">智汇沃土</span>
-      <span id="mast-wordmark"></span>
-    </h1>
-  </header>
-  <section id="reader" aria-label="主题内容" inert></section>
-
-  <nav id="detail-controls" aria-label="主题浏览" hidden>
-    <button id="detail-prev" class="side-control side-prev" type="button" aria-label="上一页">
-      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5-7 7 7 7"/></svg>
-    </button>
-    <div class="side-right">
-      <button id="detail-next" class="side-control" type="button" aria-label="下一页">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg>
-      </button>
-      <button id="detail-menu-toggle" class="side-control side-menu-toggle" type="button" aria-label="切换主题" aria-expanded="false" aria-controls="detail-menu">
-        <svg viewBox="0 0 24 24" aria-hidden="true">
-          <rect x="3" y="3" width="4" height="4" rx=".5"/><rect x="10" y="3" width="4" height="4" rx=".5"/><rect x="17" y="3" width="4" height="4" rx=".5"/>
-          <rect x="3" y="10" width="4" height="4" rx=".5"/><rect x="10" y="10" width="4" height="4" rx=".5"/><rect x="17" y="10" width="4" height="4" rx=".5"/>
-          <rect x="3" y="17" width="4" height="4" rx=".5"/><rect x="10" y="17" width="4" height="4" rx=".5"/><rect x="17" y="17" width="4" height="4" rx=".5"/>
-        </svg>
-      </button>
-      <button id="detail-home" class="side-control side-home" type="button" aria-label="返回魔方首页">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m3 10 9-7 9 7M6 9v11h12V9m-8 11v-6h4v6"/></svg>
-        <span>返回</span>
-      </button>
+  <section id="panel" role="tabpanel" aria-labelledby="panel-title">
+    <div id="panel-content">
+      <h2 id="panel-title"></h2>
+      <div id="panel-body"></div>
     </div>
-    <div id="detail-menu" hidden>
-      <h2>切换主题</h2>
-      <div id="detail-menu-items"></div>
+    <div id="panel-fx" aria-hidden="true">
+      <i id="panel-scan"></i>
+      
+      <i class="corner corner-l"></i><i class="corner corner-r"></i>
     </div>
-  </nav>
-
-  <!-- HAND HEIGHT · every control lives in this band, in the same place on both screens -->
-  <section id="exhibit-console" aria-labelledby="home-topic-title">
-    <nav id="menu" aria-label="一级主题"></nav>
-    <dl id="home-stats" aria-label="主题关键数据" hidden></dl>
-    <header class="home-topic-header">
-      <h2 id="home-topic-title" aria-live="polite" tabindex="-1"></h2>
-      <div id="face-tools"><button id="btn-detail" type="button">查看详情 <span aria-hidden="true">↗</span></button></div>
-    </header>
-    <div id="home-topic-body"></div>
   </section>
-
-  <aside id="folder-notice" aria-label="资料读取提示" hidden>
-    <button id="folder-issue-toggle" type="button" aria-controls="folder-issues" aria-expanded="false"></button>
-    <div id="folder-issues" hidden><ul id="folder-issue-list"></ul></div>
-  </aside>
 </div>
-<dialog id="photo-zoom" aria-label="查看大图">
-  <button type="button" autofocus>关闭大图</button>
-  <img alt="">
-</dialog>
 <script src="dist/app.js"></script>
 </body>
 </html>
